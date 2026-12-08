@@ -1,0 +1,182 @@
+import crypto from "node:crypto";
+import type { AgentRuntimeAdapter, RuntimeEvent, RuntimeExecutionInput } from "@nexo/runtime-core";
+
+const DANGEROUS_BASH_PATTERNS = [
+  /\brm\s+-rf\b/i,
+  /\bdrop\s+table\b/i,
+  /\bgit\s+push\s+.*--force\b/i,
+  /\bgit\s+reset\s+--hard\b/i,
+];
+
+/**
+ * Adapter wrapping @anthropic-ai/claude-agent-sdk with persistent session resume,
+ * read-only tool restriction, canUseTool human-in-the-loop approval interception,
+ * and shared mcp-nexo collaboration tools.
+ */
+export class ClaudeRuntimeAdapter implements AgentRuntimeAdapter {
+  readonly kind = "claude" as const;
+  private readonly controllers = new Map<string, AbortController>();
+  private readonly pendingApprovals = new Map<
+    string,
+    { resolve: (decision: { approved: boolean; note?: string }) => void }
+  >();
+
+  async *execute(input: RuntimeExecutionInput): AsyncIterable<RuntimeEvent> {
+    const controller = new AbortController();
+    this.controllers.set(input.runId, controller);
+    const onParentAbort = () => controller.abort();
+    input.abortSignal.addEventListener("abort", onParentAbort, { once: true });
+
+    const pendingQueue: RuntimeEvent[] = [];
+
+    try {
+      const sdk = (await import("@anthropic-ai/claude-agent-sdk")) as unknown as {
+        query: (params: {
+          prompt: string;
+          options?: Record<string, unknown>;
+        }) => AsyncIterable<Record<string, unknown>>;
+      };
+
+      const env: Record<string, string | undefined> = {
+        ...process.env,
+        ...(input.apiKey ? { ANTHROPIC_API_KEY: input.apiKey } : {}),
+      };
+
+      const readOnlyTools = ["Read", "Glob", "Grep", "mcp__nexo__*"];
+
+      const stream = sdk.query({
+        prompt: input.prompt,
+        options: {
+          cwd: input.cwd,
+          systemPrompt: input.systemPrompt,
+          abortController: controller,
+          env,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.sessionId ? { resume: input.sessionId } : {}),
+          ...(input.accessMode === "read_only" ? { allowedTools: readOnlyTools } : {}),
+          mcpServers: {
+            nexo: {
+              type: "http",
+              url: `${input.mcpServerUrl}/mcp`,
+              headers: {
+                Authorization: `Bearer ${input.mcpAuthToken}`,
+              },
+            },
+          },
+          canUseTool: async (toolName: string, toolInput: Record<string, unknown>) => {
+            const cmd = typeof toolInput.command === "string" ? toolInput.command : "";
+            const isDangerous =
+              toolName === "Bash" && DANGEROUS_BASH_PATTERNS.some((pattern) => pattern.test(cmd));
+            if (!isDangerous) {
+              return { behavior: "allow", updatedInput: toolInput };
+            }
+
+            const approvalId = crypto.randomUUID();
+            pendingQueue.push({
+              type: "approval_required",
+              approvalId,
+              actionType: "shell_exec",
+              title: `高危命令审批：${cmd.slice(0, 80)}`,
+              payload: { toolName, command: cmd },
+            });
+
+            const decision = await new Promise<{ approved: boolean; note?: string }>((resolve) => {
+              this.pendingApprovals.set(`${input.runId}:${approvalId}`, { resolve });
+              controller.signal.addEventListener(
+                "abort",
+                () => resolve({ approved: false, note: "Execution cancelled" }),
+                { once: true }
+              );
+            });
+
+            if (decision.approved) {
+              return { behavior: "allow", updatedInput: toolInput };
+            }
+            return {
+              behavior: "deny",
+              message: decision.note || "Human operator rejected this high-risk command.",
+            };
+          },
+        },
+      });
+
+      let resolvedSessionId = input.sessionId ?? "";
+      let finalText = "";
+
+      for await (const msg of stream) {
+        while (pendingQueue.length > 0) {
+          yield pendingQueue.shift()!;
+        }
+
+        const msgType = String(msg.type ?? "");
+        if (msgType === "system" && typeof msg.session_id === "string") {
+          resolvedSessionId = msg.session_id;
+          yield { type: "session_ready", sessionId: resolvedSessionId };
+        } else if (msgType === "assistant") {
+          const messageObj = (msg.message ?? {}) as Record<string, unknown>;
+          const content = Array.isArray(messageObj.content)
+            ? (messageObj.content as Array<Record<string, unknown>>)
+            : [];
+          for (const block of content) {
+            if (block.type === "text" && typeof block.text === "string") {
+              finalText += block.text;
+              yield { type: "text_delta", text: block.text };
+            } else if (block.type === "thinking" && typeof block.thinking === "string") {
+              yield { type: "thinking_delta", text: block.thinking };
+            } else if (block.type === "tool_use") {
+              yield {
+                type: "tool_call_start",
+                callId: String(block.id ?? ""),
+                toolName: String(block.name ?? "tool"),
+                argsSummary: JSON.stringify(block.input ?? {}).slice(0, 180),
+              };
+            }
+          }
+        } else if (msgType === "result") {
+          const usage = (msg.usage ?? {}) as Record<string, unknown>;
+          yield {
+            type: "usage_report",
+            inputTokens: Number(usage.input_tokens ?? 0),
+            outputTokens: Number(usage.output_tokens ?? 0),
+            costUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : undefined,
+          };
+          if (typeof msg.result === "string" && msg.result.length > 0) {
+            finalText = msg.result;
+          }
+          if (typeof msg.session_id === "string") {
+            resolvedSessionId = msg.session_id;
+          }
+        }
+      }
+
+      yield {
+        type: "completed",
+        finalText: finalText || "(Claude completed without text output)",
+        sessionId: resolvedSessionId,
+      };
+    } catch (err) {
+      yield {
+        type: "failed",
+        code: controller.signal.aborted ? "CANCELLED" : "CLAUDE_RUNTIME_ERROR",
+        message: err instanceof Error ? err.message : String(err),
+        recoverable: true,
+      };
+    } finally {
+      input.abortSignal.removeEventListener("abort", onParentAbort);
+      this.controllers.delete(input.runId);
+    }
+  }
+
+  async respondApproval(runId: string, approvalId: string, approved: boolean, note?: string): Promise<void> {
+    const key = `${runId}:${approvalId}`;
+    const entry = this.pendingApprovals.get(key);
+    if (entry) {
+      this.pendingApprovals.delete(key);
+      entry.resolve({ approved, note });
+    }
+  }
+
+  async cancel(runId: string): Promise<void> {
+    this.controllers.get(runId)?.abort();
+  }
+}

@@ -1,0 +1,273 @@
+export type RuntimeKind = "codex" | "claude";
+
+export type CoordinatorMode = "role_lead" | "dedicated_chief" | "manual_only";
+
+export type AgentStatus = "idle" | "running" | "waiting" | "paused" | "error";
+
+export type WaitingReason =
+  | "waiting_for_fix"
+  | "waiting_for_approval"
+  | "waiting_for_dependency";
+
+export type AccessMode = "read_only" | "read_write";
+
+export type TaskStatus =
+  | "queued"
+  | "in_progress"
+  | "waiting"
+  | "completed"
+  | "blocked"
+  | "cancelled";
+
+export type MemoryCategory =
+  | "architecture_decision"
+  | "api_contract"
+  | "bug_postmortem"
+  | "coding_standard"
+  | "general";
+
+export type NotifyEventType =
+  | "approval_required"
+  | "guardrail_triggered"
+  | "agent_escalated"
+  | "task_completed"
+  | "agent_error";
+
+export interface TeamBudgetPolicy {
+  dailyUsdLimit: number;
+  maxHops: number;
+  maxPingPong: number;
+}
+
+export interface AgentBudgetConfig {
+  maxTokensPerTask: number;
+  maxTurnsPerTask: number;
+  timeoutSeconds: number;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  repoPath: string;
+  defaultBranch: string;
+  coordinatorMode: CoordinatorMode;
+  coordinatorAgentId: string | null;
+  budgetPolicy: TeamBudgetPolicy;
+  archivedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Agent {
+  id: string;
+  teamId: string;
+  name: string;
+  role: string;
+  isCoordinator: boolean;
+  avatarIcon: string;
+  accentColor: string;
+  systemPrompt: string;
+  runtime: RuntimeKind;
+  model: string | null;
+  sessionId: string | null;
+  lastReadSeq: number;
+  status: AgentStatus;
+  waitingReason: WaitingReason | null;
+  waitingTaskId: string | null;
+  worktreePath: string | null;
+  worktreeBranch: string | null;
+  accessMode: AccessMode;
+  skills: string[];
+  budgetConfig: AgentBudgetConfig;
+  queueDepth?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MessageToolStep {
+  callId: string;
+  toolName: string;
+  argsSummary: string;
+  outputSummary?: string;
+  ok?: boolean;
+}
+
+export interface MessageMetadata {
+  thinking?: string;
+  toolSteps?: MessageToolStep[];
+  branch?: string;
+  commitSha?: string;
+  approvalId?: string;
+  guardrailType?: string;
+  escalateOptions?: string[];
+}
+
+export interface Message {
+  id: string;
+  teamId: string;
+  seq: number;
+  clientMsgId: string | null;
+  senderType: "human" | "agent" | "system";
+  senderAgentId: string | null;
+  content: string;
+  mentions: string[];
+  taskId: string | null;
+  metadata: MessageMetadata;
+  createdAt: number;
+}
+
+export interface Task {
+  id: string;
+  teamId: string;
+  rootRequestId: string;
+  parentTaskId: string | null;
+  creatorType: "human" | "agent";
+  creatorAgentId: string | null;
+  assigneeAgentId: string;
+  title: string;
+  description: string;
+  acceptanceCriteria: string | null;
+  status: TaskStatus;
+  blocksCreator: boolean;
+  hopCount: number;
+  pingPongCount: number;
+  sourceBranch: string | null;
+  outputBranch: string | null;
+  outputCommitSha: string | null;
+  resultSummary: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ExecutionRun {
+  id: string;
+  teamId: string;
+  agentId: string;
+  taskId: string | null;
+  runtime: RuntimeKind;
+  runtimeSessionId: string | null;
+  status: "running" | "completed" | "failed" | "cancelled" | "timeout";
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  durationMs: number | null;
+  errorSummary: string | null;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+export interface MemoryEntry {
+  id: string;
+  teamId: string;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  authorAgentId: string | null;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  teamId: string;
+  agentId: string;
+  taskId: string | null;
+  runId: string;
+  actionType: "shell_exec" | "file_write" | "git_push" | "external_api" | "custom";
+  title: string;
+  payload: Record<string, unknown>;
+  status: "pending" | "approved" | "rejected" | "expired";
+  decisionNote: string | null;
+  createdAt: number;
+  decidedAt: number | null;
+}
+
+export interface NotificationChannelConfig {
+  url?: string;
+  method?: "POST" | "PUT";
+  customHeaders?: Record<string, string>;
+  onlyWhenUnfocused?: boolean;
+  onlyWhenIdleSeconds?: number;
+  redactBody?: boolean;
+  ntfyTags?: Partial<Record<NotifyEventType, string>>;
+  hmacSecretRef?: string;
+}
+
+export interface NotificationChannel {
+  id: string;
+  name: string;
+  type: "native" | "ntfy" | "webhook";
+  enabled: boolean;
+  events: NotifyEventType[];
+  config: NotificationChannelConfig;
+  secretKeyRef: string | null;
+  lastStatus: "ok" | "failed" | null;
+  lastError: string | null;
+  lastSentAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NotificationLog {
+  id: number;
+  channelId: string;
+  eventType: NotifyEventType;
+  teamId: string | null;
+  title: string;
+  ok: boolean;
+  httpStatus: number | null;
+  errorMessage: string | null;
+  createdAt: number;
+}
+
+export interface NexoNotificationEvent {
+  eventType: NotifyEventType;
+  severity: "high" | "normal";
+  teamId: string;
+  teamName: string;
+  agentId?: string;
+  agentName?: string;
+  title: string;
+  body: string;
+  targetMessageId?: string;
+  approvalId?: string;
+  timestamp: string;
+}
+
+export interface TeamMetricsSummary {
+  totalRuns: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalCostUsd: number;
+  byAgent: Array<{
+    agentId: string;
+    agentName: string;
+    runtime: RuntimeKind;
+    runs: number;
+    inputTokens: number;
+    outputTokens: number;
+    costUsd: number;
+  }>;
+}
+
+export const STATUS_LABEL_MAP: Record<AgentStatus, string> = {
+  idle: "候命",
+  running: "执行中",
+  waiting: "等待中",
+  paused: "已暂停",
+  error: "异常",
+};
+
+export const WAITING_REASON_LABEL_MAP: Record<WaitingReason, string> = {
+  waiting_for_fix: "等待修复",
+  waiting_for_approval: "等待审批",
+  waiting_for_dependency: "等待依赖",
+};
+
+export function getAgentStatusLabel(agent: Pick<Agent, "status" | "waitingReason">): string {
+  if (agent.status === "waiting" && agent.waitingReason) {
+    return WAITING_REASON_LABEL_MAP[agent.waitingReason];
+  }
+  return STATUS_LABEL_MAP[agent.status];
+}

@@ -1,0 +1,175 @@
+import type {
+  AccessMode,
+  Agent,
+  AgentStatus,
+  ApprovalRequest,
+  CoordinatorMode,
+  MemoryEntry,
+  Message,
+  NotificationChannel,
+  NotificationChannelConfig,
+  NotificationLog,
+  NotifyEventType,
+  RuntimeKind,
+  Task,
+  Team,
+  TeamBudgetPolicy,
+  TeamMetricsSummary,
+  WaitingReason,
+} from "./types.js";
+
+export interface CreateTeamInput {
+  name: string;
+  repoPath: string;
+  defaultBranch?: string;
+  templateId?: string;
+  coordinatorMode?: CoordinatorMode;
+}
+
+export interface UpdateTeamInput {
+  name?: string;
+  coordinatorMode?: CoordinatorMode;
+  coordinatorAgentId?: string | null;
+  budgetPolicy?: Partial<TeamBudgetPolicy>;
+}
+
+export interface CreateAgentInput {
+  name: string;
+  role: string;
+  isCoordinator?: boolean;
+  avatarIcon?: string;
+  accentColor?: string;
+  systemPrompt: string;
+  runtime: RuntimeKind;
+  model?: string | null;
+  accessMode?: AccessMode;
+  skills?: string[];
+}
+
+export interface UpdateAgentInput {
+  name?: string;
+  role?: string;
+  isCoordinator?: boolean;
+  systemPrompt?: string;
+  runtime?: RuntimeKind;
+  model?: string | null;
+  accessMode?: AccessMode;
+  skills?: string[];
+}
+
+export interface UpsertNotificationChannelInput {
+  id?: string;
+  name: string;
+  type: "native" | "ntfy" | "webhook";
+  enabled: boolean;
+  events: NotifyEventType[];
+  config: NotificationChannelConfig;
+  secretValue?: string;
+}
+
+export interface TeamSnapshot {
+  team: Team;
+  agents: Agent[];
+  messages: Message[];
+  tasks: Task[];
+  pendingApprovals: ApprovalRequest[];
+  memories: MemoryEntry[];
+}
+
+export type EngineStreamEvent =
+  | { type: "message.created"; teamId: string; message: Message }
+  | {
+      type: "run.stream.delta";
+      teamId: string;
+      runId: string;
+      agentId: string;
+      kind: "thinking" | "text" | "tool_start" | "tool_end";
+      text?: string;
+      callId?: string;
+      toolName?: string;
+      argsSummary?: string;
+      outputSummary?: string;
+      ok?: boolean;
+    }
+  | {
+      type: "agent.status.updated";
+      teamId: string;
+      agentId: string;
+      status: AgentStatus;
+      waitingReason: WaitingReason | null;
+      queueDepth: number;
+      activeTaskId: string | null;
+    }
+  | { type: "task.updated"; teamId: string; task: Task }
+  | { type: "approval.requested"; teamId: string; approval: ApprovalRequest }
+  | { type: "approval.resolved"; teamId: string; approval: ApprovalRequest }
+  | {
+      type: "guardrail.triggered";
+      teamId: string;
+      guardrailType: "max_hops" | "max_ping_pong" | "budget_warn" | "budget_cap" | "timeout";
+      detail: string;
+    };
+
+export interface NexoDesktopApi {
+  os: {
+    pickRepoFolder(): Promise<{ path: string; defaultBranch: string; isGitRepo: boolean } | null>;
+    openExternal(target: "vscode" | "cursor" | "terminal" | "finder", targetPath: string): Promise<void>;
+  };
+  settings: {
+    getStatus(): Promise<{
+      hasOpenAiKey: boolean;
+      hasAnthropicKey: boolean;
+      runtimeMode: "live" | "demo";
+      dataDir: string;
+    }>;
+    saveApiKey(provider: "openai" | "anthropic", apiKey: string): Promise<void>;
+    setRuntimeMode(mode: "live" | "demo"): Promise<void>;
+  };
+  team: {
+    list(): Promise<Team[]>;
+    create(input: CreateTeamInput): Promise<TeamSnapshot>;
+    update(teamId: string, patch: UpdateTeamInput): Promise<Team>;
+    delete(teamId: string): Promise<void>;
+    openInNewWindow(teamId: string): Promise<void>;
+  };
+  agent: {
+    create(teamId: string, input: CreateAgentInput): Promise<Agent>;
+    update(agentId: string, patch: UpdateAgentInput): Promise<Agent>;
+    pause(agentId: string): Promise<Agent>;
+    resume(agentId: string): Promise<Agent>;
+    cancel(agentId: string): Promise<void>;
+    resetSession(agentId: string): Promise<Agent>;
+  };
+  chat: {
+    getSnapshot(teamId: string): Promise<TeamSnapshot>;
+    sendMessage(
+      teamId: string,
+      content: string,
+      opts?: { clientMsgId?: string; interruptAgentId?: string }
+    ): Promise<Message>;
+  };
+  workspace: {
+    getDiff(agentId: string): Promise<{ branch: string | null; diff: string; changedFiles: string[] }>;
+  };
+  approval: {
+    decide(approvalId: string, approved: boolean, note?: string): Promise<ApprovalRequest>;
+  };
+  memory: {
+    list(teamId: string): Promise<MemoryEntry[]>;
+    delete(memoryId: string): Promise<void>;
+  };
+  metrics: {
+    getSummary(teamId: string): Promise<TeamMetricsSummary>;
+  };
+  notifications: {
+    listChannels(): Promise<NotificationChannel[]>;
+    upsertChannel(input: UpsertNotificationChannelInput): Promise<NotificationChannel>;
+    deleteChannel(channelId: string): Promise<void>;
+    testChannel(channelId: string): Promise<{ ok: boolean; error?: string }>;
+    listLogs(limit?: number): Promise<NotificationLog[]>;
+  };
+  events: {
+    subscribe(listener: (event: EngineStreamEvent) => void): () => void;
+    onFocusMessage(listener: (payload: { teamId: string; messageId?: string; approvalId?: string }) => void): () => void;
+  };
+}
