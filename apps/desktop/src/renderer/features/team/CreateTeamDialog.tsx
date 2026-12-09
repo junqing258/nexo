@@ -50,12 +50,12 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
 
         <div className="space-y-3.5">
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">团队名称</label>
+            <label className="text-xs font-medium text-foreground/85">团队名称</label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：AI 软件开发团队" />
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-medium text-zinc-300">本机项目仓库路径</label>
+            <label className="text-xs font-medium text-foreground/85">本机项目仓库路径</label>
             <div className="flex gap-2">
               <Input
                 value={repoPath}
@@ -70,7 +70,7 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-zinc-300">团队角色与协调模板</label>
+            <label className="text-xs font-medium text-foreground/85">团队角色与协调模板</label>
             <div className="space-y-2">
               {TEAM_TEMPLATES.map((tpl) => (
                 <button
@@ -79,11 +79,11 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
                   className={cn(
                     "w-full rounded-lg border p-3 text-left transition-colors cursor-pointer",
                     templateId === tpl.id
-                      ? "border-zinc-400 bg-zinc-800/70"
-                      : "border-border bg-[#121213] hover:bg-zinc-900"
+                      ? "border-foreground/50 bg-accent"
+                      : "border-border bg-surface-input hover:bg-accent/50"
                   )}
                 >
-                  <div className="text-xs font-semibold text-zinc-100">{tpl.name}</div>
+                  <div className="text-xs font-semibold text-foreground">{tpl.name}</div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">{tpl.description}</div>
                 </button>
               ))}

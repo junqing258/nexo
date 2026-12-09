@@ -112,7 +112,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
           <TabsContent value="notifications" className="space-y-4">
             {testResult && (
-              <div className="rounded-md border border-border bg-zinc-900 px-3 py-2 text-xs text-zinc-200">
+              <div className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground">
                 {testResult}
               </div>
             )}
@@ -125,9 +125,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         {ch.type === "native" ? (
-                          <Bell className="h-3.5 w-3.5 text-emerald-400" />
+                          <Bell className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                         ) : (
-                          <Webhook className="h-3.5 w-3.5 text-blue-400" />
+                          <Webhook className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
                         )}
                         <CardTitle className="text-xs">{ch.name}</CardTitle>
                         <Badge variant="outline" className="text-[10px]">
@@ -160,7 +160,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                           <Button
                             size="icon"
                             variant="ghost"
-                            className="h-7 w-7 text-zinc-400 hover:text-red-400"
+                            className="h-7 w-7 text-muted-foreground hover:text-red-500"
                             onClick={async () => {
                               await window.nexo.notifications.deleteChannel(ch.id);
                               await refreshNotifications();
@@ -193,7 +193,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       </div>
                     ) : (
                       <div className="space-y-1">
-                        <div className="font-mono text-zinc-300 break-all">{ch.config.url}</div>
+                        <div className="font-mono text-foreground/90 break-all">{ch.config.url}</div>
                         <div>
                           触发策略：
                           {(ch.config.onlyWhenIdleSeconds ?? 0) > 0
@@ -202,7 +202,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                           {" · "}
                           {ch.config.redactBody === false ? "完整原文" : "脱敏摘要"}
                         </div>
-                        {ch.lastError && <div className="text-red-400">错误：{ch.lastError}</div>}
+                        {ch.lastError && <div className="text-red-600 dark:text-red-400">错误：{ch.lastError}</div>}
                       </div>
                     )}
                   </CardContent>
@@ -278,11 +278,11 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             {notificationLogs.length > 0 && (
               <div className="space-y-1">
                 <div className="text-[11px] font-medium text-muted-foreground">最近推送记录</div>
-                <div className="max-h-28 overflow-y-auto rounded-md border border-border bg-[#111112] p-2 space-y-1 text-[11px]">
+                <div className="max-h-28 overflow-y-auto rounded-md border border-border bg-surface-code p-2 space-y-1 text-[11px]">
                   {notificationLogs.slice(0, 8).map((log) => (
                     <div key={log.id} className="flex items-center justify-between gap-2">
-                      <span className="truncate text-zinc-300">{log.title}</span>
-                      <span className={log.ok ? "text-emerald-400" : "text-red-400"}>
+                      <span className="truncate text-foreground/90">{log.title}</span>
+                      <span className={log.ok ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
                         {log.ok ? "OK" : log.errorMessage ?? "ERR"}
                       </span>
                     </div>
@@ -332,7 +332,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               <CardHeader className="pb-2">
                 <div className="flex items-center justify-between">
                   <CardTitle className="text-xs flex items-center gap-1.5">
-                    <Layers className="h-3.5 w-3.5 text-emerald-400" />
+                    <Layers className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     CC Switch 模型供应商（只读同步）
                   </CardTitle>
                   <div className="flex items-center gap-2">
@@ -357,11 +357,11 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     {ccSwitchStatus.providers.map((p) => (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between rounded-md border border-border/80 bg-[#121213] px-2.5 py-1.5"
+                        className="flex items-center justify-between rounded-md border border-border/80 bg-surface-input px-2.5 py-1.5"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-zinc-200">{p.name}</span>
+                            <span className="font-medium text-foreground">{p.name}</span>
                             <Badge variant="outline" className="text-[10px]">
                               {p.runtime === "claude" ? "Claude Code" : "Codex"}
                             </Badge>
@@ -422,7 +422,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     <Check className="h-3.5 w-3.5" />
                     保存密钥
                   </Button>
-                  {savedNotice && <span className="text-xs text-emerald-400">{savedNotice}</span>}
+                  {savedNotice && <span className="text-xs text-emerald-600 dark:text-emerald-400">{savedNotice}</span>}
                 </div>
               </CardContent>
             </Card>

@@ -43,9 +43,9 @@ export function InspectorDrawer() {
   if (!inspectorOpen) return null;
 
   return (
-    <aside className="flex h-full w-96 shrink-0 flex-col border-l border-border bg-[#141415]">
+    <aside className="flex h-full w-96 shrink-0 flex-col border-l border-border bg-surface-panel">
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <span className="text-xs font-semibold text-zinc-200">工作区详情</span>
+        <span className="text-xs font-semibold text-foreground">工作区详情</span>
         <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setInspectorOpen(false)}>
           <X className="h-3.5 w-3.5" />
         </Button>
@@ -98,11 +98,11 @@ export function InspectorDrawer() {
                     </CardHeader>
                     <CardContent className="space-y-1 text-[11px] text-muted-foreground">
                       <div>
-                        承接人：<span className="text-zinc-200">{assignee?.name ?? task.assigneeAgentId}</span> · Hop #
+                        承接人：<span className="text-foreground">{assignee?.name ?? task.assigneeAgentId}</span> · Hop #
                         {task.hopCount}
                       </div>
-                      {task.outputBranch && <div className="font-mono text-zinc-400">分支：{task.outputBranch}</div>}
-                      {task.resultSummary && <p className="text-zinc-300">{task.resultSummary}</p>}
+                      {task.outputBranch && <div className="font-mono text-muted-foreground">分支：{task.outputBranch}</div>}
+                      {task.resultSummary && <p className="text-foreground/90">{task.resultSummary}</p>}
                     </CardContent>
                   </Card>
                 );
@@ -124,17 +124,17 @@ export function InspectorDrawer() {
                     <div className="text-muted-foreground break-all">
                       路径：{selectedAgent.worktreePath ?? "未绑定"}
                     </div>
-                    <div className="font-mono text-zinc-300">
+                    <div className="font-mono text-foreground/90">
                       分支：{diffState?.branch ?? selectedAgent.worktreeBranch ?? "main"}
                     </div>
                     <div className="space-y-1 pt-1">
-                      <label className="text-[11px] font-medium text-zinc-300">
+                      <label className="text-[11px] font-medium text-foreground/85">
                         模型供应商（{selectedAgent.runtime === "claude" ? "Claude Code" : "Codex"}）
                       </label>
                       <select
                         value={selectedAgent.providerId ?? "cc-switch:active"}
                         onChange={(e) => void updateAgentProvider(selectedAgent.id, e.target.value)}
-                        className="h-7 w-full rounded-md border border-input bg-[#121213] px-2 text-[11px] text-zinc-200 focus:outline-none focus:ring-1 focus:ring-ring"
+                        className="h-7 w-full rounded-md border border-input bg-surface-input px-2 text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                       >
                         <option value="cc-switch:active">跟随 CC Switch 当前启用（自动回退手动 Key）</option>
                         {(ccSwitchStatus?.providers ?? [])
@@ -149,9 +149,9 @@ export function InspectorDrawer() {
                         <option value="nexo:manual">仅使用 Nexo 手动 API Key / 环境变量</option>
                       </select>
                     </div>
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-[#121213] px-2.5 py-2">
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-surface-input px-2.5 py-2">
                       <div className="min-w-0">
-                        <div className="text-[11px] font-medium text-zinc-200">允许引擎原生 Subagent</div>
+                        <div className="text-[11px] font-medium text-foreground">允许引擎原生 Subagent</div>
                         <div className="text-[10px] text-muted-foreground">
                           {selectedAgent.accessMode === "read_only"
                             ? "只读角色开启后仅允许只读研究型 Subagent"
@@ -199,12 +199,12 @@ export function InspectorDrawer() {
                   </CardContent>
                 </Card>
 
-                <div className="rounded-lg border border-border bg-[#111112] p-3">
-                  <div className="mb-2 text-[11px] font-medium text-zinc-300">
+                <div className="rounded-lg border border-border bg-surface-code p-3">
+                  <div className="mb-2 text-[11px] font-medium text-foreground/85">
                     变更文件（{diffState?.changedFiles.length ?? 0}）
                   </div>
                   {diffState?.diff ? (
-                    <pre className="max-h-72 overflow-auto font-mono text-[10px] text-zinc-300 whitespace-pre-wrap">
+                    <pre className="max-h-72 overflow-auto font-mono text-[10px] text-foreground/90 whitespace-pre-wrap">
                       {diffState.diff}
                     </pre>
                   ) : (
@@ -229,7 +229,7 @@ export function InspectorDrawer() {
                     <div className="flex items-center justify-between gap-2">
                       <CardTitle className="text-xs">{mem.title}</CardTitle>
                       <button
-                        className="text-zinc-500 hover:text-red-400 cursor-pointer"
+                        className="text-muted-foreground hover:text-red-500 cursor-pointer"
                         onClick={async () => {
                           await window.nexo.memory.delete(mem.id);
                           if (activeTeamId) await selectTeam(activeTeamId);
@@ -239,7 +239,7 @@ export function InspectorDrawer() {
                       </button>
                     </div>
                   </CardHeader>
-                  <CardContent className="space-y-1.5 text-xs text-zinc-300">
+                  <CardContent className="space-y-1.5 text-xs text-foreground/90">
                     <Badge variant="outline" className="text-[10px]">
                       {mem.category} · v{mem.version}
                     </Badge>
@@ -257,10 +257,10 @@ export function InspectorDrawer() {
               pendingApprovals.map((a) => (
                 <Card key={a.id} className="border-amber-500/30">
                   <CardHeader className="pb-1.5">
-                    <CardTitle className="text-xs text-amber-300">{a.title}</CardTitle>
+                    <CardTitle className="text-xs text-amber-700 dark:text-amber-300">{a.title}</CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-2">
-                    <pre className="max-h-32 overflow-auto rounded bg-black/50 p-2 text-[10px] text-zinc-300">
+                    <pre className="max-h-32 overflow-auto rounded border border-border/60 bg-surface-code p-2 text-[10px] text-foreground/90">
                       {JSON.stringify(a.payload, null, 2)}
                     </pre>
                     <div className="flex gap-2">

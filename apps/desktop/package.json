@@ -5,13 +5,16 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
+    "predev": "install-electron",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "prepreview": "install-electron",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/run-tests.mjs"
+    "test": "vitest run src"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
     "@nexo/mcp-nexo": "workspace:*",
     "@nexo/provider-ccswitch": "workspace:*",
     "@nexo/runtime-claude": "workspace:*",
@@ -20,6 +23,7 @@
     "@nexo/shared": "workspace:*",
     "@nexo/storage-sqlite": "workspace:*",
     "@nexo/workspace-git": "workspace:*",
+    "@openai/codex-sdk": "^0.174.0",
     "@radix-ui/react-collapsible": "^1.1.11",
     "@radix-ui/react-dialog": "^1.1.14",
     "@radix-ui/react-popover": "^1.1.14",

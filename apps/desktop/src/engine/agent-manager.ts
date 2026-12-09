@@ -56,6 +56,8 @@ export class AgentManager extends EventEmitter {
   private readonly liveRegistry = new RuntimeRegistry();
   private readonly demoRegistry = new RuntimeRegistry();
   private readonly activeRuns = new Map<string, ActiveRunState>();
+  private readonly runningPromises = new Set<Promise<void>>();
+  private stopped = false;
   private runtimeMode: "live" | "demo";
 
   constructor(opts: {
@@ -90,14 +92,17 @@ export class AgentManager extends EventEmitter {
   }
 
   async start(): Promise<void> {
+    this.stopped = false;
     this.db.recoverFromUncleanShutdown();
     await this.mcp.start();
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     for (const active of this.activeRuns.values()) {
       active.abortController.abort();
     }
+    await Promise.allSettled(Array.from(this.runningPromises));
     this.activeRuns.clear();
     await this.mcp.stop();
   }
@@ -313,6 +318,7 @@ export class AgentManager extends EventEmitter {
   // ==================== QUEUE SCHEDULER & EXECUTION ====================
 
   private kickAgentQueue(agentId: string): void {
+    if (this.stopped) return;
     if (this.activeRuns.has(agentId)) {
       const agent = this.db.getAgent(agentId);
       if (agent) {
@@ -335,7 +341,10 @@ export class AgentManager extends EventEmitter {
     const nextEvent = this.db.claimNextQueueEvent(agentId);
     if (!nextEvent) return;
 
-    void this.runQueueEvent(agent, nextEvent);
+    const runPromise = this.runQueueEvent(agent, nextEvent).finally(() => {
+      this.runningPromises.delete(runPromise);
+    });
+    this.runningPromises.add(runPromise);
   }
 
   private async runQueueEvent(agent: Agent, event: QueueEventRow): Promise<void> {
@@ -699,10 +708,12 @@ export class AgentManager extends EventEmitter {
       });
     }
 
-    // Continue processing queued work if agent is idle
-    const refreshed = this.db.getAgent(agent.id);
-    if (refreshed && refreshed.status === "idle") {
-      this.kickAgentQueue(agent.id);
+    // Continue processing queued work if agent is idle and manager is still running
+    if (!this.stopped) {
+      const refreshed = this.db.getAgent(agent.id);
+      if (refreshed && refreshed.status === "idle") {
+        this.kickAgentQueue(agent.id);
+      }
     }
   }
 
