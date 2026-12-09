@@ -76,7 +76,18 @@ export class NexoDatabase {
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec(INITIAL_SCHEMA_SQL);
+    this.runMigrations();
     this.ensureDefaultNativeNotificationChannel();
+  }
+
+  private runMigrations(): void {
+    const cols = this.db.prepare("PRAGMA table_info(agents)").all() as SqlRow[];
+    if (!cols.some((c) => c.name === "provider_id")) {
+      this.db.exec("ALTER TABLE agents ADD COLUMN provider_id TEXT NULL");
+    }
+    if (!cols.some((c) => c.name === "allow_native_subagents")) {
+      this.db.exec("ALTER TABLE agents ADD COLUMN allow_native_subagents INTEGER NOT NULL DEFAULT 0");
+    }
   }
 
   close(): void {
@@ -244,9 +255,9 @@ export class NexoDatabase {
     this.db
       .prepare(
         `INSERT INTO agents
-         (id, team_id, name, role, is_coordinator, avatar_icon, accent_color, system_prompt, runtime, model,
-          access_mode, skills_json, budget_config_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (id, team_id, name, role, is_coordinator, avatar_icon, accent_color, system_prompt, runtime, provider_id, model,
+          access_mode, allow_native_subagents, skills_json, budget_config_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -258,8 +269,16 @@ export class NexoDatabase {
         input.accentColor ?? (input.runtime === "claude" ? "#d97706" : "#22c55e"),
         input.systemPrompt,
         input.runtime,
+        input.providerId ?? "cc-switch:active",
         input.model ?? null,
         input.accessMode ?? (input.runtime === "codex" ? "read_write" : "read_only"),
+        input.allowNativeSubagents !== undefined
+          ? input.allowNativeSubagents
+            ? 1
+            : 0
+          : isCoord
+            ? 0
+            : 1,
         JSON.stringify(input.skills ?? []),
         JSON.stringify(DEFAULT_AGENT_BUDGET),
         now,
@@ -292,8 +311,8 @@ export class NexoDatabase {
     this.db
       .prepare(
         `UPDATE agents
-         SET name = ?, role = ?, is_coordinator = ?, system_prompt = ?, runtime = ?, model = ?,
-             access_mode = ?, skills_json = ?, updated_at = ?
+         SET name = ?, role = ?, is_coordinator = ?, system_prompt = ?, runtime = ?, provider_id = ?, model = ?,
+             access_mode = ?, allow_native_subagents = ?, skills_json = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -302,8 +321,16 @@ export class NexoDatabase {
         patch.isCoordinator !== undefined ? (patch.isCoordinator ? 1 : 0) : current.isCoordinator ? 1 : 0,
         patch.systemPrompt ?? current.systemPrompt,
         patch.runtime ?? current.runtime,
+        patch.providerId !== undefined ? patch.providerId : current.providerId,
         patch.model !== undefined ? patch.model : current.model,
         patch.accessMode ?? current.accessMode,
+        patch.allowNativeSubagents !== undefined
+          ? patch.allowNativeSubagents
+            ? 1
+            : 0
+          : current.allowNativeSubagents
+            ? 1
+            : 0,
         JSON.stringify(patch.skills ?? current.skills),
         now,
         agentId
@@ -1037,6 +1064,7 @@ function mapAgent(r: SqlRow): Agent {
     accentColor: String(r.accent_color),
     systemPrompt: String(r.system_prompt),
     runtime: String(r.runtime) as RuntimeKind,
+    providerId: r.provider_id ? String(r.provider_id) : null,
     model: r.model ? String(r.model) : null,
     sessionId: r.session_id ? String(r.session_id) : null,
     lastReadSeq: Number(r.last_read_seq ?? 0),
@@ -1046,6 +1074,7 @@ function mapAgent(r: SqlRow): Agent {
     worktreePath: r.worktree_path ? String(r.worktree_path) : null,
     worktreeBranch: r.worktree_branch ? String(r.worktree_branch) : null,
     accessMode: String(r.access_mode) as Agent["accessMode"],
+    allowNativeSubagents: Boolean(r.allow_native_subagents),
     skills: safeJson<string[]>(r.skills_json, []),
     budgetConfig: safeJson<AgentBudgetConfig>(r.budget_config_json, DEFAULT_AGENT_BUDGET),
     queueDepth: r.queue_depth !== undefined ? Number(r.queue_depth) : 0,

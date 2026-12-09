@@ -1,8 +1,8 @@
 # Nexo 系统技术设计文档（TDD）—— 桌面端本地优先架构
 
-> **文档状态**：草案 v1.3  
+> **文档状态**：草案 v1.5  
 > **更新日期**：2026-12-09  
-> **对应 PRD**：[PRD.md](./PRD.md)（v1.5，本地优先桌面应用 · 1 位人类 × N 位 Agent）  
+> **对应 PRD**：[PRD.md](./PRD.md)（v1.7，本地优先桌面应用 · 1 位人类 × N 位 Agent）  
 > **技术路线**：方案 C（Electron + React + shadcn/ui + `@openai/codex-sdk` + `@anthropic-ai/claude-agent-sdk` + 自研 Agent Manager）
 
 ---
@@ -43,7 +43,8 @@ nexo/
 │   ├── runtime-codex/             # @openai/codex-sdk / App Server 适配器实现
 │   ├── runtime-claude/            # @anthropic-ai/claude-agent-sdk 适配器实现
 │   ├── mcp-nexo/                  # 内置协作 MCP Server（127.0.0.1 回环 HTTP/SSE）
-│   ├── storage-sqlite/            # Drizzle ORM + better-sqlite3 + sqlite-vec + 本地队列
+│   ├── provider-ccswitch/         # CC Switch (~/.cc-switch/cc-switch.db) 严格只读供应商解析器
+│   ├── storage-sqlite/            # Drizzle ORM + node:sqlite + FTS5 + 本地队列
 │   └── workspace-git/             # Git Worktree 管理、分支同步、Diff 与 Patch 封装
 └── docs/
     ├── PRD.md
@@ -196,22 +197,31 @@ export interface AgentRuntimeAdapter {
 - **会话持久化与恢复**：
   - 首次执行 `startThread({ workingDirectory: input.cwd, ... })` 获取 `thread.id` 写入 `agents.session_id`。
   - 后续唤醒直接调用 `resumeThread(input.sessionId)`。
-- **权限与沙箱映射**：
-  - `read_only`：`sandboxMode: "read-only"`；
-  - `read_write`：`sandboxMode: "workspace-write"`，限定在独立 Worktree 内。
+- **权限、原生 Subagent 与沙箱映射**：
+  - `read_only`：`sandboxMode: "read-only"`；`read_write`：`sandboxMode: "workspace-write"`，限定在独立 Worktree 内。
+  - 按 `agent.allowNativeSubagents` 显式注入 `config.features.multi_agent`，并将 Codex `collab_tool_call` / subagent 事件归一化为 `[subagent]` 前缀的 `tool_call_start`/`tool_call_end` 折叠步骤。
 - **协作工具与审批**：挂载本机 `mcp-nexo`；审批事件通过挂起 `Promise` + `approval_required` 事件交由人类在桌面端审批（退居后台时弹出系统通知）。
 
 ### 2.3 Claude Adapter（`packages/runtime-claude`）
 - **底层接入**：接入 `@anthropic-ai/claude-agent-sdk` 的进程内 `query()` API。
 - **会话持久化与恢复**：首次记录 `session_id`，唤醒时通过 `options.resume = input.sessionId` 与 `options.cwd = input.cwd` 续跑。
-- **权限与高危拦截**：
-  - `read_only`：通过 `allowedTools` 仅开放只读工具（`Read`、`Glob`、`Grep`、`mcp__nexo__*`），禁用 `Edit`/`Write`/`Bash`。
+- **权限、原生 Subagent 与高危拦截**：
+  - `read_only` + `allowNativeSubagents=false`（如 Chief/PM）：仅放行 `["Read", "Glob", "Grep", "mcp__nexo__*"]`；
+  - `read_only` + `allowNativeSubagents=true`（如架构师）：放行 `Agent`/`Task` 并通过 `options.agents` 注入只读 `researcher` 子代理（仅允许 `Read`/`Glob`/`Grep`），支持并行检索且绝不越权写文件；
+  - `read_write` + `allowNativeSubagents=false`：通过 `disallowedTools: ["Agent", "Task"]` 显式关闭原生 Subagent；开启时完整保留 Claude Code 原生 Subagent 并透传 `CLAUDE_CODE_SUBAGENT_MODEL`，同时将 `Agent`/`Task` 调用归一化为 `[subagent]` 折叠步骤。
   - `canUseTool` 钩子：拦截危险 Shell 命令（`rm -rf`、`DROP TABLE`、`git push --force`、修改敏感文件等），挂起回调并发出 `approval_required` 事件。
 - **Shell 环境变量兼容（macOS/Windows 桌面端关键细节）**：
   - 桌面应用从 Finder/启动台双击启动时，不会自动加载用户的 `~/.zshrc` / `~/.bash_profile` `PATH`（常导致找不到 `git`、`node`、`pnpm`、`python`）。
   - Engine 进程启动时执行一次登录 Shell 环境变量探测（`fix-path` 策略），确保子 Agent 能无缝调用本机已安装的开发工具链。
 
-### 2.4 候命态资源回收
+### 2.4 CC Switch 供应商只读解析（`packages/provider-ccswitch`）
+- **零冲突只读访问**：每次查询以 `new DatabaseSync("~/.cc-switch/cc-switch.db", { readOnly: true })` 短连接打开并立即关闭，绝不写入 CC Switch 数据库、绝不长期占用 WAL 锁。
+- **双格式精准映射**：
+  - `app_type = 'claude'`：解析 `settings_config.env`（`ANTHROPIC_AUTH_TOKEN`、`ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL` 及默认 Sonnet/Opus/Haiku 模型映射）注入 Claude Agent SDK `options.env`；
+  - `app_type = 'codex'`：解析 `settings_config.auth.OPENAI_API_KEY` 与 `settings_config.config` TOML 中的 `model`、`model_provider`、`model_reasoning_effort` 与 `[model_providers.*].base_url` 注入 Codex SDK `apiKey` / `baseUrl` / `config`。
+- **三级优先级与脱敏**：支持 `cc-switch:active`（跟随 `is_current = 1`）、`cc-switch:<id>`（单 Agent 独立绑定）与 `nexo:manual`（回退 OS Keychain / 环境变量）；IPC 传给 Renderer 的 `ProviderProfile` 严格剔除所有密钥明文，仅暴露 `hasCredentials` 布尔状态。
+
+### 2.5 候命态资源回收
 - 每轮执行完成或中止后立即释放 SDK 执行句柄与内存流，仅保留 SQLite 元数据与引擎磁盘会话文件，保障多 Agent 长期候命时内存与 CPU 占用极低、模型推理成本为零。
 
 ---

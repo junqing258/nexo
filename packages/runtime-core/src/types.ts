@@ -12,9 +12,13 @@ export interface RuntimeExecutionInput {
   model?: string | null;
   cwd: string;
   accessMode: AccessMode;
+  allowNativeSubagents: boolean;
   mcpServerUrl: string;
   mcpAuthToken: string;
   apiKey?: string;
+  baseUrl?: string;
+  envOverrides?: Record<string, string>;
+  codexConfig?: Record<string, unknown>;
   allowedSkills: string[];
   timeoutSeconds: number;
   abortSignal: AbortSignal;

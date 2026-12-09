@@ -37,12 +37,35 @@ export class ClaudeRuntimeAdapter implements AgentRuntimeAdapter {
         }) => AsyncIterable<Record<string, unknown>>;
       };
 
+      const noProxy = [process.env.NO_PROXY, "127.0.0.1", "localhost"].filter(Boolean).join(",");
       const env: Record<string, string | undefined> = {
         ...process.env,
-        ...(input.apiKey ? { ANTHROPIC_API_KEY: input.apiKey } : {}),
+        ...(input.envOverrides ?? {}),
+        ...(input.apiKey && !input.envOverrides?.ANTHROPIC_AUTH_TOKEN && !input.envOverrides?.ANTHROPIC_API_KEY
+          ? { ANTHROPIC_API_KEY: input.apiKey }
+          : {}),
+        ...(input.baseUrl && !input.envOverrides?.ANTHROPIC_BASE_URL
+          ? { ANTHROPIC_BASE_URL: input.baseUrl }
+          : {}),
+        NO_PROXY: noProxy,
+        no_proxy: noProxy,
       };
 
-      const readOnlyTools = ["Read", "Glob", "Grep", "mcp__nexo__*"];
+      const readOnlyTools = input.allowNativeSubagents
+        ? ["Read", "Glob", "Grep", "Agent", "Task", "mcp__nexo__*"]
+        : ["Read", "Glob", "Grep", "mcp__nexo__*"];
+
+      const readOnlySubagents =
+        input.accessMode === "read_only" && input.allowNativeSubagents
+          ? {
+              researcher: {
+                description: "Read-only parallel codebase researcher for architecture and symbol lookup.",
+                prompt:
+                  "You are a read-only codebase researcher. Inspect files and return concise findings with file paths. Never attempt to edit files.",
+                tools: ["Read", "Glob", "Grep"],
+              },
+            }
+          : undefined;
 
       const stream = sdk.query({
         prompt: input.prompt,
@@ -53,7 +76,12 @@ export class ClaudeRuntimeAdapter implements AgentRuntimeAdapter {
           env,
           ...(input.model ? { model: input.model } : {}),
           ...(input.sessionId ? { resume: input.sessionId } : {}),
-          ...(input.accessMode === "read_only" ? { allowedTools: readOnlyTools } : {}),
+          ...(input.accessMode === "read_only"
+            ? { allowedTools: readOnlyTools }
+            : !input.allowNativeSubagents
+              ? { disallowedTools: ["Agent", "Task"] }
+              : {}),
+          ...(readOnlySubagents ? { agents: readOnlySubagents } : {}),
           mcpServers: {
             nexo: {
               type: "http",
@@ -124,11 +152,16 @@ export class ClaudeRuntimeAdapter implements AgentRuntimeAdapter {
             } else if (block.type === "thinking" && typeof block.thinking === "string") {
               yield { type: "thinking_delta", text: block.thinking };
             } else if (block.type === "tool_use") {
+              const rawName = String(block.name ?? "tool");
+              const isSubagent = rawName === "Agent" || rawName === "Task";
+              const blockInput = (block.input ?? {}) as Record<string, unknown>;
               yield {
                 type: "tool_call_start",
                 callId: String(block.id ?? ""),
-                toolName: String(block.name ?? "tool"),
-                argsSummary: JSON.stringify(block.input ?? {}).slice(0, 180),
+                toolName: isSubagent ? `[subagent] ${String(blockInput.subagent_type ?? rawName)}` : rawName,
+                argsSummary: isSubagent
+                  ? String(blockInput.description ?? blockInput.prompt ?? "").slice(0, 180)
+                  : JSON.stringify(blockInput).slice(0, 180),
               };
             }
           }

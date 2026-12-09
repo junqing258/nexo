@@ -1,6 +1,6 @@
 # Nexo 产品需求文档（PRD）—— 异构多智能体桌面协作平台
 
-> **文档状态**：草案 v1.5  
+> **文档状态**：草案 v1.7  
 > **更新日期**：2026-12-09  
 > **产品形态**：本地优先（Local-First）跨平台桌面应用（macOS / Windows）  
 > **技术路线**：方案 C（`@openai/codex-sdk` + `@anthropic-ai/claude-agent-sdk` + 自研 Agent Manager）  
@@ -214,6 +214,7 @@ export interface Agent {
   avatarIcon: string;         // 角色图标与主题色
   systemPrompt: string;       // 角色职责、交接规范与协作边界
   runtime: AgentRuntime;      // "codex" | "claude"
+  providerId?: string | null; // 供应商绑定：null/"cc-switch:active"（跟随 CC Switch 当前）|"cc-switch:<id>"（按角色独立绑定）|"nexo:manual"（手动 Key）
   model?: string;             // 具体模型版本覆盖（可选）
   sessionId: string | null;   // 底层引擎原生持久化会话 ID
   status: AgentStatus;
@@ -223,6 +224,7 @@ export interface Agent {
     branch: string;           // 专属工作分支
     accessMode: "read_only" | "read_write";
   };
+  allowNativeSubagents: boolean; // 是否允许底层引擎（Claude Code / Codex）派生原生临时 Subagent
   skills: string[];           // 绑定的技能/MCP 工具集
   budget: {
     maxTokensPerTask: number;
@@ -329,7 +331,10 @@ Codex 与 Claude Code 的底层会话格式互不兼容，产品采用 **“三�
 - 触发熔断或预算上限后申请继续执行
 
 #### 4.6.3 权限分级与成本观测
-- **最小权限原则**：按角色配置工具白名单与文件目录读写范围（如测试工程师仅允许编辑 `tests/` 目录，研发工程师不可修改 CI/CD 安全配置）。
+- **最小权限原则与双层多 Agent 边界**：
+  - 按角色配置工具白名单与文件目录读写范围（如测试工程师仅允许编辑 `tests/` 目录，研发工程师不可修改 CI/CD 安全配置）。
+  - 区分「外层 Nexo 群聊 Agent（持久角色、跨引擎、群聊透明）」与「内层引擎原生 Subagent（单次任务内的临时并行助手）」，每个 Agent 提供独立的 `allowNativeSubagents` 开关：协调角色（Chief/PM）默认关闭以防绕过群聊分工，架构/研发/测试角色默认开启（只读架构师仅开放只读研究型 Subagent），内层 Subagent 调用统一折叠展示于执行步骤卡片并计入任务预算。
+- **模型供应商与 CC Switch 只读集成**：支持以严格只读方式自动发现本机 `~/.cc-switch/cc-switch.db` 中已配置的 Claude Code 与 Codex 供应商（兼容火山 Coding Plan、DeepSeek、Kimi、tokenrouter 及官方端点），支持「跟随 CC Switch 当前激活」或「为不同 Agent 独立指定不同供应商」并发运行而不互抢全局配置；未安装 CC Switch 时自动回退至 Nexo 本地钥匙串手填 API Key。
 - **成本透明化**：记录每次唤醒的 Runtime 类型、输入/输出 Token、估算费用与耗时，并在工作台提供按任务与按 Agent 维度的汇总统计。
 
 ---

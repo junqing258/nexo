@@ -13,6 +13,7 @@ export default defineConfig({
           "@nexo/runtime-codex",
           "@nexo/runtime-claude",
           "@nexo/mcp-nexo",
+          "@nexo/provider-ccswitch",
           "@nexo/storage-sqlite",
           "@nexo/workspace-git",
         ],
@@ -20,7 +21,7 @@ export default defineConfig({
     ],
     build: {
       rollupOptions: {
-        external: ["node:sqlite"],
+        external: ["node:sqlite", "@openai/codex-sdk", "@anthropic-ai/claude-agent-sdk"],
       },
     },
   },
@@ -30,6 +31,14 @@ export default defineConfig({
         exclude: ["@nexo/shared"],
       }),
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          format: "cjs",
+          entryFileNames: "index.cjs",
+        },
+      },
+    },
   },
   renderer: {
     resolve: {

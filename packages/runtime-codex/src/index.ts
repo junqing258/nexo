@@ -36,9 +36,20 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
         Codex: new (opts?: Record<string, unknown>) => CodexSdkInstance;
       };
 
+      const existingFeatures =
+        input.codexConfig?.features && typeof input.codexConfig.features === "object"
+          ? (input.codexConfig.features as Record<string, unknown>)
+          : {};
+
       const codex = new sdk.Codex({
         apiKey: input.apiKey || process.env.OPENAI_API_KEY,
+        ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
         config: {
+          ...(input.codexConfig ?? {}),
+          features: {
+            ...existingFeatures,
+            multi_agent: input.allowNativeSubagents,
+          },
           mcp_servers: {
             nexo: {
               url: `${input.mcpServerUrl}/mcp`,
@@ -81,27 +92,35 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
         } else if (type === "item.started") {
           const item = (rawEvent.item ?? {}) as Record<string, unknown>;
           const itemType = String(item.type ?? "");
-          if (itemType === "command_execution" || itemType === "mcp_tool_call") {
+          const isSubagentItem =
+            itemType === "collab_tool_call" || itemType.includes("subagent") || itemType.includes("agent_spawn");
+          if (itemType === "command_execution" || itemType === "mcp_tool_call" || isSubagentItem) {
             yield {
               type: "tool_call_start",
               callId: String(item.id ?? ""),
-              toolName: String(item.tool ?? item.command ?? itemType),
-              argsSummary: JSON.stringify(item.arguments ?? item.command ?? "").slice(0, 180),
+              toolName: isSubagentItem
+                ? `[subagent] ${String(item.tool ?? item.agent_role ?? itemType)}`
+                : String(item.tool ?? item.command ?? itemType),
+              argsSummary: JSON.stringify(item.prompt ?? item.arguments ?? item.command ?? "").slice(0, 180),
             };
           }
         } else if (type === "item.completed") {
           const item = (rawEvent.item ?? {}) as Record<string, unknown>;
           const itemType = String(item.type ?? "");
+          const isSubagentItem =
+            itemType === "collab_tool_call" || itemType.includes("subagent") || itemType.includes("agent_spawn");
           if (itemType === "agent_message" && typeof item.text === "string") {
             finalText = item.text;
             yield { type: "text_delta", text: item.text };
           } else if (itemType === "reasoning" && typeof item.text === "string") {
             yield { type: "thinking_delta", text: item.text };
-          } else if (itemType === "command_execution" || itemType === "mcp_tool_call") {
+          } else if (itemType === "command_execution" || itemType === "mcp_tool_call" || isSubagentItem) {
             yield {
               type: "tool_call_end",
               callId: String(item.id ?? ""),
-              toolName: String(item.tool ?? item.command ?? itemType),
+              toolName: isSubagentItem
+                ? `[subagent] ${String(item.tool ?? item.agent_role ?? itemType)}`
+                : String(item.tool ?? item.command ?? itemType),
               ok: item.status !== "failed",
               outputSummary: String(item.aggregated_output ?? item.result ?? "").slice(0, 200),
             };

@@ -3,6 +3,7 @@ import type {
   Agent,
   AgentStatus,
   ApprovalRequest,
+  CcSwitchStatus,
   CoordinatorMode,
   MemoryEntry,
   Message,
@@ -41,8 +42,10 @@ export interface CreateAgentInput {
   accentColor?: string;
   systemPrompt: string;
   runtime: RuntimeKind;
+  providerId?: string | null;
   model?: string | null;
   accessMode?: AccessMode;
+  allowNativeSubagents?: boolean;
   skills?: string[];
 }
 
@@ -52,8 +55,10 @@ export interface UpdateAgentInput {
   isCoordinator?: boolean;
   systemPrompt?: string;
   runtime?: RuntimeKind;
+  providerId?: string | null;
   model?: string | null;
   accessMode?: AccessMode;
+  allowNativeSubagents?: boolean;
   skills?: string[];
 }
 
@@ -119,11 +124,15 @@ export interface NexoDesktopApi {
     getStatus(): Promise<{
       hasOpenAiKey: boolean;
       hasAnthropicKey: boolean;
+      ccSwitchAvailable: boolean;
       runtimeMode: "live" | "demo";
       dataDir: string;
     }>;
     saveApiKey(provider: "openai" | "anthropic", apiKey: string): Promise<void>;
     setRuntimeMode(mode: "live" | "demo"): Promise<void>;
+  };
+  providers: {
+    getCcSwitchStatus(): Promise<CcSwitchStatus>;
   };
   team: {
     list(): Promise<Team[]>;

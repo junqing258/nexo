@@ -1,0 +1,73 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { EngineStreamEvent, NexoDesktopApi } from "@nexo/shared";
+
+const api: NexoDesktopApi = {
+  os: {
+    pickRepoFolder: () => ipcRenderer.invoke("nexo:os:pickRepoFolder"),
+    openExternal: (target, targetPath) => ipcRenderer.invoke("nexo:os:openExternal", target, targetPath),
+  },
+  settings: {
+    getStatus: () => ipcRenderer.invoke("nexo:settings:getStatus"),
+    saveApiKey: (provider, apiKey) => ipcRenderer.invoke("nexo:settings:saveApiKey", provider, apiKey),
+    setRuntimeMode: (mode) => ipcRenderer.invoke("nexo:settings:setRuntimeMode", mode),
+  },
+  providers: {
+    getCcSwitchStatus: () => ipcRenderer.invoke("nexo:providers:getCcSwitchStatus"),
+  },
+  team: {
+    list: () => ipcRenderer.invoke("nexo:team:list"),
+    create: (input) => ipcRenderer.invoke("nexo:team:create", input),
+    update: (teamId, patch) => ipcRenderer.invoke("nexo:team:update", teamId, patch),
+    delete: (teamId) => ipcRenderer.invoke("nexo:team:delete", teamId),
+    openInNewWindow: (teamId) => ipcRenderer.invoke("nexo:team:openInNewWindow", teamId),
+  },
+  agent: {
+    create: (teamId, input) => ipcRenderer.invoke("nexo:agent:create", teamId, input),
+    update: (agentId, patch) => ipcRenderer.invoke("nexo:agent:update", agentId, patch),
+    pause: (agentId) => ipcRenderer.invoke("nexo:agent:pause", agentId),
+    resume: (agentId) => ipcRenderer.invoke("nexo:agent:resume", agentId),
+    cancel: (agentId) => ipcRenderer.invoke("nexo:agent:cancel", agentId),
+    resetSession: (agentId) => ipcRenderer.invoke("nexo:agent:resetSession", agentId),
+  },
+  chat: {
+    getSnapshot: (teamId) => ipcRenderer.invoke("nexo:chat:getSnapshot", teamId),
+    sendMessage: (teamId, content, opts) => ipcRenderer.invoke("nexo:chat:sendMessage", teamId, content, opts),
+  },
+  workspace: {
+    getDiff: (agentId) => ipcRenderer.invoke("nexo:workspace:getDiff", agentId),
+  },
+  approval: {
+    decide: (approvalId, approved, note) => ipcRenderer.invoke("nexo:approval:decide", approvalId, approved, note),
+  },
+  memory: {
+    list: (teamId) => ipcRenderer.invoke("nexo:memory:list", teamId),
+    delete: (memoryId) => ipcRenderer.invoke("nexo:memory:delete", memoryId),
+  },
+  metrics: {
+    getSummary: (teamId) => ipcRenderer.invoke("nexo:metrics:getSummary", teamId),
+  },
+  notifications: {
+    listChannels: () => ipcRenderer.invoke("nexo:notifications:listChannels"),
+    upsertChannel: (input) => ipcRenderer.invoke("nexo:notifications:upsertChannel", input),
+    deleteChannel: (channelId) => ipcRenderer.invoke("nexo:notifications:deleteChannel", channelId),
+    testChannel: (channelId) => ipcRenderer.invoke("nexo:notifications:testChannel", channelId),
+    listLogs: (limit) => ipcRenderer.invoke("nexo:notifications:listLogs", limit),
+  },
+  events: {
+    subscribe: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: EngineStreamEvent) => listener(payload);
+      ipcRenderer.on("nexo:stream-event", handler);
+      return () => ipcRenderer.off("nexo:stream-event", handler);
+    },
+    onFocusMessage: (listener) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        payload: { teamId: string; messageId?: string; approvalId?: string }
+      ) => listener(payload);
+      ipcRenderer.on("nexo:focus-message", handler);
+      return () => ipcRenderer.off("nexo:focus-message", handler);
+    },
+  },
+};
+
+contextBridge.exposeInMainWorld("nexo", api);

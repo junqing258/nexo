@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nexo — Official Flat Brand Kit (Worktree Cut N)</title>
+  <style>
+    :root {
+      --bg: #0f0f11;
+      --surface: #161619;
+      --border: #27272a;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 40px 28px 80px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Inter", sans-serif;
+    }
+    .container { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid var(--border); padding-bottom: 20px; flex-wrap: wrap; gap: 16px; }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    .sub { margin: 0; color: var(--muted); font-size: 13px; }
+    .palette { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .swatch { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .panel h2 { margin: 0; font-size: 14px; color: #e4e4e7; }
+    .stage { border-radius: 10px; padding: 28px; display: flex; justify-content: center; align-items: center; border: 1px solid var(--border); }
+    .stage.dark { background: #111113; }
+    .stage.light { background: #fafafa; color: #18181b; }
+    .sizes { display: flex; align-items: flex-end; justify-content: space-around; background: #111113; border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .size-item { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+    .lockups { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .lockups img { width: 100%; max-width: 400px; height: auto; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Nexo — 官方纯扁平品牌规范（Worktree Cut N）</h1>
+        <p class="sub">无光影 · 无渐变 · 对称负空间切角几何 · 已集成至桌面应用</p>
+      </div>
+      <div class="palette">
+        <span class="swatch"><span class="dot" style="background:#f59e0b"></span>Claude #F59E0B</span>
+        <span class="swatch"><span class="dot" style="background:#10b981"></span>Codex #10B981</span>
+        <span class="swatch"><span class="dot" style="background:#fafafa"></span>Bridge #FAFAFA</span>
+        <span class="swatch"><span class="dot" style="background:#18181b;border:1px solid #444"></span>Base #18181B</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="panel">
+        <h2>应用图标（App Icon · Squircle）</h2>
+        <div class="stage dark"><img src="./nexo-icon.svg" width="144" height="144" alt="Nexo Icon" /></div>
+      </div>
+      <div class="panel">
+        <h2>透明底主图形（Brand Mark）</h2>
+        <div class="stage dark"><img src="./nexo-mark.svg" width="128" height="128" alt="Nexo Mark" /></div>
+      </div>
+      <div class="panel">
+        <h2>单色图标（托盘 / 印刷）</h2>
+        <div class="stage light"><img src="./nexo-mark-mono.svg" width="128" height="128" alt="Nexo Mono" /></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>多尺寸清晰度验证（64px / 48px / 32px / 24px / 16px）</h2>
+      <div class="sizes">
+        <div class="size-item"><img src="./nexo-icon.svg" width="64" height="64" /><span>64px</span></div>
+        <div class="size-item"><img src="./nexo-icon.svg" width="48" height="48" /><span>48px</span></div>
+        <div class="size-item"><img src="./nexo-icon.svg" width="32" height="32" /><span>32px</span></div>
+        <div class="size-item"><img src="./nexo-icon.svg" width="24" height="24" /><span>24px</span></div>
+        <div class="size-item"><img src="./nexo-icon.svg" width="16" height="16" /><span>16px</span></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>深浅色横版组合标（Wordmark Lockup）</h2>
+      <div class="lockups">
+        <div class="stage dark"><img src="./nexo-wordmark-dark.svg" alt="Dark Lockup" /></div>
+        <div class="stage light"><img src="./nexo-wordmark-light.svg" alt="Light Lockup" /></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

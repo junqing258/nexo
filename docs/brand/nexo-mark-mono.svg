@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 280" fill="none">
+  <!-- Monochrome Pure Flat Mark (macOS Tray / Menu Bar / Single-Color Print) -->
+  <polygon points="6,34 30.8,9.2 70,84.4 70,280 40,280 6,246" fill="currentColor" opacity="0.65" />
+  <polygon points="40,0 94,0 240,280 186,280" fill="currentColor" />
+  <polygon points="210,0 240,0 274,34 274,246 249.2,270.8 210,195.6" fill="currentColor" opacity="0.65" />
+</svg>

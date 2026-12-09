@@ -33,6 +33,26 @@ export type NotifyEventType =
   | "task_completed"
   | "agent_error";
 
+export interface ProviderProfile {
+  id: string;                 // e.g. "cc-switch:<rawId>"
+  rawId: string;
+  source: "cc-switch" | "manual";
+  runtime: RuntimeKind;
+  name: string;
+  category: string | null;
+  isCurrent: boolean;
+  baseUrl: string | null;
+  defaultModel: string | null;
+  hasCredentials: boolean;
+}
+
+export interface CcSwitchStatus {
+  available: boolean;
+  dbPath: string;
+  providers: ProviderProfile[];
+  error?: string;
+}
+
 export interface TeamBudgetPolicy {
   dailyUsdLimit: number;
   maxHops: number;
@@ -68,6 +88,7 @@ export interface Agent {
   accentColor: string;
   systemPrompt: string;
   runtime: RuntimeKind;
+  providerId: string | null;  // null | "cc-switch:active" | "cc-switch:<id>" | "nexo:manual"
   model: string | null;
   sessionId: string | null;
   lastReadSeq: number;
@@ -77,6 +98,7 @@ export interface Agent {
   worktreePath: string | null;
   worktreeBranch: string | null;
   accessMode: AccessMode;
+  allowNativeSubagents: boolean;
   skills: string[];
   budgetConfig: AgentBudgetConfig;
   queueDepth?: number;

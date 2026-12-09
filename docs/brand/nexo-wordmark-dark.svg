@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" fill="none">
+  <!-- Flat Brand Icon Mark (Concept C) -->
+  <rect x="16" y="16" width="128" height="128" rx="30" fill="#18181B" />
+  <g transform="translate(16 16) scale(0.25)">
+    <polygon points="122,150 156,116 186,116 186,396 156,396 122,362" fill="#F59E0B" />
+    <polygon points="326,116 356,116 390,150 390,362 356,396 326,396" fill="#10B981" />
+    <polygon points="142,116 224,116 370,396 288,396" fill="#18181B" />
+    <polygon points="156,116 210,116 356,396 302,396" fill="#FAFAFA" />
+  </g>
+
+  <!-- Flat Wordmark (Dark Surface) -->
+  <text x="176" y="92" fill="#FAFAFA" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif" font-size="62" font-weight="700" letter-spacing="0.12em">NEXO</text>
+  <text x="178" y="124" fill="#A1A1AA" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif" font-size="16" font-weight="500" letter-spacing="0.16em">LOCAL-FIRST MULTI-AGENT OS</text>
+</svg>
