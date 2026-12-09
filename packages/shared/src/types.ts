@@ -356,7 +356,6 @@ export interface VoiceConfig {
   mode: VoiceEngineMode;
   language: VoiceLanguage;
   useItn: boolean;
-  autoSend: boolean;
   inputDeviceId: string | null;
   localModelDir: string | null;
   localThreads: number;

@@ -381,7 +381,6 @@ describe("useNexoStore stream event reducer", () => {
           mode: "local",
           language: "auto",
           useItn: true,
-          autoSend: false,
           inputDeviceId: null,
           localModelDir: null,
           localThreads: 2,

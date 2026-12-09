@@ -584,31 +584,16 @@ export function ChatPanel({
 
         const cursor = textareaRef.current?.selectionStart ?? slashCursorPos ?? draft.length;
         const { nextDraft, nextCursor } = insertTranscriptIntoDraft(draft, recognized, cursor);
-        const latestVoice = useNexoStore.getState().voiceStatus;
-
-        if (latestVoice?.config.autoSend) {
-          const outgoingAttachments = attachments;
-          setDraft("");
-          setAttachments([]);
-          setAttachError(null);
-          setPreviewDraft(false);
-          setShowMentionMenu(false);
-          setSlashButtonOpen(false);
-          setSlashDismissed(false);
-          setSlashCursorPos(0);
-          await sendHumanMessage(nextDraft, { attachments: outgoingAttachments });
-        } else {
-          setDraft(nextDraft);
-          setSlashCursorPos(nextCursor);
-          setPreviewDraft(false);
-          requestAnimationFrame(() => {
-            const el = textareaRef.current;
-            if (el) {
-              el.focus();
-              el.setSelectionRange(nextCursor, nextCursor);
-            }
-          });
-        }
+        setDraft(nextDraft);
+        setSlashCursorPos(nextCursor);
+        setPreviewDraft(false);
+        requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (el) {
+            el.focus();
+            el.setSelectionRange(nextCursor, nextCursor);
+          }
+        });
       } catch (err) {
         const msg = formatIpcError(err);
         setVoiceError(msg);
@@ -1409,9 +1394,18 @@ export function ChatPanel({
           {voiceError && (
             <div
               data-testid="voice-error-banner"
-              className="pointer-events-auto mb-2.5 flex items-center justify-between gap-2 rounded-[6px] border border-danger-border bg-danger-soft px-3.5 py-2 text-xs font-medium text-destructive"
+              role="alert"
+              className="pointer-events-auto mb-2.5 flex items-center justify-between gap-3 rounded-[16px] border border-hairline bg-popover px-3.5 py-2.5 text-popover-foreground shadow-modal"
             >
-              <span className="min-w-0 flex-1">{voiceError}</span>
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-danger-soft text-destructive"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 flex-1 text-[12.5px] leading-[1.5] text-charcoal">{voiceError}</span>
+              </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 {voiceNeedsSetup && onOpenVoiceSettings && (
                   <button
@@ -1420,9 +1414,9 @@ export function ChatPanel({
                       setVoiceError(null);
                       onOpenVoiceSettings();
                     }}
-                    className="inline-flex items-center gap-1 rounded-full bg-destructive/12 px-2.5 py-1 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/20 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-hairline bg-soft-cloud px-3 text-[11.5px] font-medium text-ink transition-colors hover:bg-surface-pill focus:outline-none cursor-pointer"
                   >
-                    <Settings2 className="h-3 w-3" />
+                    <Settings2 className="h-3 w-3 text-graphite" />
                     前往语音设置
                   </button>
                 )}
@@ -1432,7 +1426,7 @@ export function ChatPanel({
                     setVoiceError(null);
                     setVoiceNeedsSetup(false);
                   }}
-                  className="rounded-full p-0.5 text-destructive/80 hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-soft-cloud hover:text-ink focus:outline-none cursor-pointer"
                   aria-label="关闭语音错误提示"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -1442,12 +1436,23 @@ export function ChatPanel({
           )}
 
           {attachError && (
-            <div className="pointer-events-auto mb-2.5 flex items-center justify-between rounded-[6px] border border-danger-border bg-danger-soft px-3.5 py-2 text-xs font-medium text-destructive">
-              <span>{attachError}</span>
+            <div
+              role="alert"
+              className="pointer-events-auto mb-2.5 flex items-center justify-between gap-3 rounded-[16px] border border-hairline bg-popover px-3.5 py-2.5 text-popover-foreground shadow-modal"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-danger-soft text-destructive"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                </span>
+                <span className="min-w-0 flex-1 text-[12.5px] leading-[1.5] text-charcoal">{attachError}</span>
+              </div>
               <button
                 type="button"
                 onClick={() => setAttachError(null)}
-                className="ml-2 rounded-full p-0.5 text-destructive/80 hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-soft-cloud hover:text-ink focus:outline-none cursor-pointer"
                 aria-label="关闭附件错误提示"
               >
                 <X className="h-3.5 w-3.5" />

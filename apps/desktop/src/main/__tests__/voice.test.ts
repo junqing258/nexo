@@ -123,9 +123,9 @@ describe("SenseVoiceService", () => {
     expect(acceptWaveform).toHaveBeenCalledTimes(2);
 
     // Updating language invalidates cached recognizer and persists to disk
-    const updated = service.updateConfig({ language: "en", autoSend: true });
+    const updated = service.updateConfig({ language: "en", useItn: false });
     expect(updated.config.language).toBe("en");
-    expect(updated.config.autoSend).toBe(true);
+    expect(updated.config.useItn).toBe(false);
 
     const reloaded = new SenseVoiceService({
       dataDir,
@@ -133,7 +133,7 @@ describe("SenseVoiceService", () => {
       loadSherpaModule: () => mockSherpa,
     });
     expect(reloaded.getStatus().config.language).toBe("en");
-    expect(reloaded.getStatus().config.autoSend).toBe(true);
+    expect(reloaded.getStatus().config.useItn).toBe(false);
   });
 
   it("transcribes via SiliconFlow OpenAI-compatible API and FunASR FastAPI presets", async () => {

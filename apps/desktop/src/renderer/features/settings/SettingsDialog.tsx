@@ -970,32 +970,17 @@ export function SettingsDialog({
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-3 rounded-[6px] bg-soft-cloud px-3.5 py-2.5">
-                    <div>
-                      <div className="font-medium text-ink">逆文本标准化 (ITN)</div>
-                      <div className="text-[11px] text-graphite">
-                        自动将口语数字、日期与标点规整为书面格式
-                      </div>
+                <div className="flex items-center justify-between gap-3 rounded-[6px] bg-soft-cloud px-3.5 py-2.5">
+                  <div>
+                    <div className="font-medium text-ink">逆文本标准化 (ITN)</div>
+                    <div className="text-[11px] text-graphite">
+                      自动将口语数字、日期与标点规整为书面格式
                     </div>
-                    <Switch
-                      checked={voiceStatus?.config.useItn ?? true}
-                      onCheckedChange={(checked) => void updateVoiceConfig({ useItn: checked })}
-                    />
                   </div>
-
-                  <div className="flex items-center justify-between gap-3 rounded-[6px] bg-soft-cloud px-3.5 py-2.5">
-                    <div>
-                      <div className="font-medium text-ink">识别完成后自动发送消息</div>
-                      <div className="text-[11px] text-graphite">
-                        默认关闭：识别文本先填入聊天输入框，方便修改或配合 @ / 命令发送
-                      </div>
-                    </div>
-                    <Switch
-                      checked={voiceStatus?.config.autoSend ?? false}
-                      onCheckedChange={(checked) => void updateVoiceConfig({ autoSend: checked })}
-                    />
-                  </div>
+                  <Switch
+                    checked={voiceStatus?.config.useItn ?? true}
+                    onCheckedChange={(checked) => void updateVoiceConfig({ useItn: checked })}
+                  />
                 </div>
 
                 <div className="space-y-1.5">

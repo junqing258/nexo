@@ -97,7 +97,6 @@ export function createDefaultVoiceConfig(): VoiceConfig {
     mode: "local",
     language: "auto",
     useItn: true,
-    autoSend: false,
     inputDeviceId: null,
     localModelDir: null,
     localThreads: threads,
