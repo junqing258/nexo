@@ -60,12 +60,74 @@ describe("Hybrid Routing & Agent Lifecycle", () => {
 
     db.updateAgentSession(dev.id, "sess-123");
     expect(manager.resetAgentSession(dev.id).sessionId).toBeNull();
-    expect(manager.updateAgent(pm.id, { allowNativeSubagents: true }).allowNativeSubagents).toBe(true);
+    expect((await manager.updateAgent(pm.id, { allowNativeSubagents: true })).allowNativeSubagents).toBe(true);
 
     // Switching an agent's runtime clears incompatible sessionId
     db.updateAgentSession(dev.id, "codex-thread-xyz");
-    const switched = manager.updateAgent(dev.id, { runtime: "claude" });
+    const switched = await manager.updateAgent(dev.id, { runtime: "claude" });
     expect(switched.sessionId).toBeNull();
+
+    db.close();
+  });
+
+  it("supports creating, updating, and deleting team agents with stream sync", async () => {
+    const db = new NexoDatabase(":memory:");
+    const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-crud"));
+    const manager = new AgentManager({
+      db,
+      git,
+      secrets: { getApiKey: () => undefined },
+      runtimeMode: "demo",
+    });
+
+    const syncedEvents: Array<Extract<EngineStreamEvent, { type: "team.agents.synced" }>> = [];
+    manager.on("stream", (ev: EngineStreamEvent) => {
+      if (ev.type === "team.agents.synced") syncedEvents.push(ev);
+    });
+
+    const snap = await manager.createTeam({
+      name: "成员管理测试团队",
+      repoPath: os.tmpdir(),
+      templateId: "software-dev-team",
+    });
+
+    // Create a new custom agent
+    const reviewer = await manager.createAgent(snap.team.id, {
+      name: "代码审查员",
+      role: "reviewer",
+      avatarIcon: "shield-check",
+      systemPrompt: "审查代码质量与安全性",
+      runtime: "claude",
+      accessMode: "read_only",
+      skills: ["code-review"],
+    });
+    expect(reviewer.name).toBe("代码审查员");
+    expect(db.listAgents(snap.team.id)).toHaveLength(5);
+    expect(syncedEvents.at(-1)?.agents).toHaveLength(5);
+
+    // Update the agent: rename, promote to coordinator, change skills
+    const edited = await manager.updateAgent(reviewer.id, {
+      name: "首席审查官",
+      isCoordinator: true,
+      skills: ["code-review", "security"],
+      model: "claude-sonnet-4-5",
+    });
+    expect(edited.name).toBe("首席审查官");
+    expect(edited.isCoordinator).toBe(true);
+    expect(edited.model).toBe("claude-sonnet-4-5");
+    expect(db.getTeam(snap.team.id)?.coordinatorAgentId).toBe(reviewer.id);
+
+    // Delete the coordinator agent and verify routing hints gracefully
+    await manager.deleteAgent(reviewer.id);
+    expect(db.getAgent(reviewer.id)).toBeNull();
+    expect(db.listAgents(snap.team.id)).toHaveLength(4);
+    expect(syncedEvents.at(-1)?.deletedAgentId).toBe(reviewer.id);
+
+    const updatedTeam = db.getTeam(snap.team.id)!;
+    expect(updatedTeam.coordinatorAgentId).toBeNull();
+    const route = resolveTargetsForHumanMessage(updatedTeam, "没有 @ 任何人", db.listAgents(snap.team.id));
+    expect(route.mode).toBe("none");
+    expect(route.systemHint).toContain("默认协调者");
 
     db.close();
   });

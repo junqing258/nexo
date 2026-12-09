@@ -223,4 +223,92 @@ describe("useNexoStore stream event reducer", () => {
     store.dismissBanner();
     expect(useNexoStore.getState().bannerNotice).toBeNull();
   });
+
+  it("handles agent CRUD actions and team.agents.synced stream events", async () => {
+    const createdAgent: Agent = {
+      ...mockAgent,
+      id: "agent-reviewer",
+      name: "代码审查员",
+      role: "reviewer",
+      isCoordinator: true,
+      runtime: "claude",
+      accessMode: "read_only",
+    };
+
+    const team = {
+      id: "team-1",
+      name: "AI 软件开发团队",
+      repoPath: "/tmp/repo",
+      defaultBranch: "main",
+      coordinatorMode: "role_lead" as const,
+      coordinatorAgentId: null as string | null,
+      budgetPolicy: { dailyUsdLimit: 20, maxHops: 10, maxPingPong: 3 },
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    (globalThis as unknown as { window: unknown }).window = {
+      nexo: {
+        agent: {
+          create: vi.fn(async () => createdAgent),
+          update: vi.fn(async (_id: string, patch: Partial<Agent>) => ({ ...createdAgent, ...patch })),
+          delete: vi.fn(async () => undefined),
+        },
+        team: {
+          update: vi.fn(async (_id: string, patch: Partial<typeof team>) => ({ ...team, ...patch })),
+        },
+        metrics: {
+          getSummary: vi.fn(async () => ({
+            totalRuns: 0,
+            totalInputTokens: 0,
+            totalOutputTokens: 0,
+            totalCostUsd: 0,
+            byAgent: [],
+          })),
+        },
+        memory: {
+          list: vi.fn(async () => []),
+        },
+      },
+    };
+
+    useNexoStore.setState({
+      teams: [team],
+      activeTeamId: "team-1",
+      agents: [mockAgent],
+      selectedAgentId: mockAgent.id,
+    });
+
+    const store = useNexoStore.getState();
+
+    await store.createAgent("team-1", {
+      name: "代码审查员",
+      role: "reviewer",
+      isCoordinator: true,
+      systemPrompt: "review",
+      runtime: "claude",
+    });
+    expect(useNexoStore.getState().agents).toHaveLength(2);
+    expect(useNexoStore.getState().teams[0]!.coordinatorAgentId).toBe("agent-reviewer");
+
+    await store.updateAgent("agent-reviewer", { name: "安全审查员" });
+    expect(useNexoStore.getState().agents.find((a) => a.id === "agent-reviewer")?.name).toBe("安全审查员");
+
+    useNexoStore.setState({ selectedAgentId: "agent-reviewer" });
+    await store.deleteAgent("agent-reviewer");
+    expect(useNexoStore.getState().agents).toHaveLength(1);
+    expect(useNexoStore.getState().selectedAgentId).toBe("agent-dev");
+    expect(useNexoStore.getState().teams[0]!.coordinatorAgentId).toBeNull();
+
+    // Multi-window stream sync event updates agents and cleans up deleted agent state
+    store.applyStreamEvent({
+      type: "team.agents.synced",
+      teamId: "team-1",
+      team: { ...team, coordinatorMode: "manual_only" },
+      agents: [mockAgent],
+      deletedAgentId: "agent-reviewer",
+    });
+    expect(useNexoStore.getState().teams[0]!.coordinatorMode).toBe("manual_only");
+  });
 });

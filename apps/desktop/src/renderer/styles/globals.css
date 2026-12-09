@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
+  /* OpenAI Sans public substitute stack: Söhne -> Inter (ss01) -> PingFang SC */
+  --font-sans: "Söhne", "Inter", "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+
+  /* Core semantic surfaces & ink */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -20,6 +26,27 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  /* OpenAI DESIGN.md named tokens */
+  --color-canvas: var(--oai-canvas);
+  --color-soft-cloud: var(--oai-soft-cloud);
+  --color-hairline: var(--oai-hairline);
+  --color-ink: var(--oai-ink);
+  --color-charcoal: var(--oai-charcoal);
+  --color-graphite: var(--oai-graphite);
+  --color-steel: var(--oai-steel);
+  --color-ash: var(--oai-ash);
+  --color-mute: var(--oai-mute);
+  --color-focus-ring: #3b82f6;
+
+  /* Imagery accents (strictly for in-content gradient mesh artwork, never chrome) */
+  --color-accent-marigold: #ffea8f;
+  --color-accent-honey: #ffe15b;
+  --color-accent-coral: #ff9365;
+  --color-accent-ember: #c93b00;
+  --color-accent-plum: #8a3a6f;
+
+  /* Workbench layout surfaces */
   --color-surface-titlebar: var(--surface-titlebar);
   --color-surface-sidebar: var(--surface-sidebar);
   --color-surface-chat: var(--surface-chat);
@@ -27,72 +54,113 @@
   --color-surface-bubble: var(--surface-bubble);
   --color-surface-input: var(--surface-input);
   --color-surface-code: var(--surface-code);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+
+  /* OpenAI Border Radius Scale: 6px paper cards, 9999px pill controls */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 24px;
+  --radius-xl: 40px;
+
+  /* Elevation — flat chrome + single barely-perceptible lift */
+  --shadow-lift: var(--oai-shadow-lift);
+  --shadow-modal: var(--oai-shadow-modal);
 }
 
+/* Light theme — OpenAI DESIGN.md canonical paper white + pure ink + single soft-cloud */
 :root {
   color-scheme: light dark;
+
+  --oai-canvas: #ffffff;
+  --oai-soft-cloud: #f1f1f1;
+  --oai-hairline: #e5e7eb;
+  --oai-ink: #000000;
+  --oai-charcoal: #333333;
+  --oai-graphite: #47484f;
+  --oai-steel: #767881;
+  --oai-ash: #707070;
+  --oai-mute: #7e7e7e;
+
   --background: #ffffff;
-  --foreground: #18181b;
+  --foreground: #000000;
   --card: #ffffff;
-  --card-foreground: #18181b;
+  --card-foreground: #000000;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #18181b;
-  --primary-foreground: #fafafa;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #27272a;
-  --muted: #f4f4f5;
-  --muted-foreground: #71717a;
-  --accent: #e4e4e7;
-  --accent-foreground: #18181b;
-  --destructive: #dc2626;
-  --destructive-foreground: #fafafa;
-  --border: #e4e4e7;
-  --input: #d4d4d8;
-  --ring: #a1a1aa;
-  --surface-titlebar: #f4f4f5;
-  --surface-sidebar: #f8f8f9;
+  --popover-foreground: #000000;
+  --primary: #000000;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f1f1;
+  --secondary-foreground: #000000;
+  --muted: #f1f1f1;
+  --muted-foreground: #767881;
+  --accent: #f1f1f1;
+  --accent-foreground: #000000;
+  --destructive: #c93b00;
+  --destructive-foreground: #ffffff;
+  --border: #e5e7eb;
+  --input: #e5e7eb;
+  --ring: #3b82f6;
+
+  --surface-titlebar: #ffffff;
+  --surface-sidebar: #f1f1f1;
   --surface-chat: #ffffff;
-  --surface-panel: #f8f8f9;
-  --surface-bubble: #f4f4f5;
+  --surface-panel: #ffffff;
+  --surface-bubble: #f1f1f1;
   --surface-input: #ffffff;
-  --surface-code: #f4f4f5;
-  --radius: 0.625rem;
+  --surface-code: #f1f1f1;
+
+  --oai-shadow-lift: 0px 4px 6px rgba(0, 0, 0, 0.02), 0px 0px 2px rgba(0, 0, 0, 0.05);
+  --oai-shadow-modal: 0px 12px 32px rgba(0, 0, 0, 0.08), 0px 0px 1px rgba(0, 0, 0, 0.12);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #141414;
-    --foreground: #f4f4f5;
-    --card: #1b1b1b;
-    --card-foreground: #f4f4f5;
-    --popover: #1c1c1e;
-    --popover-foreground: #f4f4f5;
-    --primary: #fafafa;
-    --primary-foreground: #141414;
-    --secondary: #242427;
-    --secondary-foreground: #e4e4e7;
-    --muted: #202023;
-    --muted-foreground: #9ca3af;
-    --accent: #27272a;
-    --accent-foreground: #fafafa;
-    --destructive: #ef4444;
-    --destructive-foreground: #fafafa;
-    --border: #2a2a2d;
-    --input: #2a2a2d;
-    --ring: #52525b;
-    --surface-titlebar: #111112;
-    --surface-sidebar: #121213;
-    --surface-chat: #161617;
-    --surface-panel: #141415;
-    --surface-bubble: #121213;
-    --surface-input: #121213;
-    --surface-code: #0d0d0f;
-  }
+/* Dark theme — OpenAI companion obsidian monochrome */
+:root.dark {
+  color-scheme: dark;
+
+  --oai-canvas: #0d0d0d;
+  --oai-soft-cloud: #1e1e1e;
+  --oai-hairline: #2a2a2a;
+  --oai-ink: #ffffff;
+  --oai-charcoal: #e3e3e3;
+  --oai-graphite: #b4b4b4;
+  --oai-steel: #9b9b9b;
+  --oai-ash: #6e6e6e;
+  --oai-mute: #8e8e8e;
+
+  --background: #0d0d0d;
+  --foreground: #ffffff;
+  --card: #0d0d0d;
+  --card-foreground: #ffffff;
+  --popover: #171717;
+  --popover-foreground: #ffffff;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #1e1e1e;
+  --secondary-foreground: #ffffff;
+  --muted: #1e1e1e;
+  --muted-foreground: #9b9b9b;
+  --accent: #262626;
+  --accent-foreground: #ffffff;
+  --destructive: #e05226;
+  --destructive-foreground: #ffffff;
+  --border: #2a2a2a;
+  --input: #2a2a2a;
+  --ring: #3b82f6;
+
+  --surface-titlebar: #0d0d0d;
+  --surface-sidebar: #141414;
+  --surface-chat: #0d0d0d;
+  --surface-panel: #0d0d0d;
+  --surface-bubble: #1e1e1e;
+  --surface-input: #141414;
+  --surface-code: #171717;
+
+  --oai-shadow-lift: 0px 4px 10px rgba(0, 0, 0, 0.3), 0px 0px 2px rgba(0, 0, 0, 0.5);
+  --oai-shadow-modal: 0px 16px 40px rgba(0, 0, 0, 0.55), 0px 0px 1px rgba(255, 255, 255, 0.08);
+}
+
+:root.light {
+  color-scheme: light;
 }
 
 * {
@@ -105,7 +173,68 @@ body,
   height: 100%;
   margin: 0;
   overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Inter", sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01" 1, "calt" 1, "liga" 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* OpenAI editorial gradient meshes — strictly for in-content artwork blocks (Marigold / Honey / Coral / Ember / Plum) */
+.oai-mesh-sunrise {
+  background:
+    radial-gradient(85% 95% at 15% 15%, #ffea8f 0%, transparent 62%),
+    radial-gradient(90% 90% at 88% 20%, #ff9365 0%, transparent 65%),
+    radial-gradient(85% 95% at 75% 92%, #c93b00 0%, transparent 68%),
+    linear-gradient(135deg, #ffe15b 0%, #ff9365 52%, #c93b00 100%);
+}
+
+.oai-mesh-dusk {
+  background:
+    radial-gradient(80% 90% at 18% 22%, #ff9365 0%, transparent 60%),
+    radial-gradient(95% 95% at 82% 80%, #8a3a6f 0%, transparent 68%),
+    radial-gradient(75% 85% at 85% 15%, #ffea8f 0%, transparent 55%),
+    linear-gradient(135deg, #ff9365 0%, #c93b00 45%, #8a3a6f 100%);
+}
+
+.oai-mesh-amber {
+  background:
+    radial-gradient(90% 85% at 22% 85%, #ffe15b 0%, transparent 65%),
+    radial-gradient(85% 90% at 82% 20%, #c93b00 0%, transparent 65%),
+    radial-gradient(80% 80% at 50% 45%, #ff9365 0%, transparent 65%),
+    linear-gradient(135deg, #ffea8f 0%, #ff9365 55%, #8a3a6f 100%);
+}
+
+.oai-mesh-plum {
+  background:
+    radial-gradient(85% 90% at 16% 80%, #8a3a6f 0%, transparent 65%),
+    radial-gradient(80% 80% at 85% 18%, #ffea8f 0%, transparent 60%),
+    radial-gradient(85% 85% at 72% 78%, #ff9365 0%, transparent 62%),
+    linear-gradient(135deg, #8a3a6f 0%, #c93b00 50%, #ffe15b 100%);
+}
+
+.oai-mesh-obsidian {
+  background:
+    radial-gradient(80% 80% at 85% 18%, #8a3a6f 0%, transparent 65%),
+    radial-gradient(75% 85% at 18% 85%, #c93b00 0%, transparent 68%),
+    linear-gradient(135deg, #1a1a1a 0%, #333333 55%, #000000 100%);
+}
+
+/* Quiet minimal scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--oai-hairline);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--oai-mute);
 }
 
 .titlebar-drag {

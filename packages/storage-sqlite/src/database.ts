@@ -244,6 +244,18 @@ export class NexoDatabase {
   }
 
   createAgent(teamId: string, input: CreateAgentInput): Agent {
+    const name = input.name.trim();
+    const role = input.role.trim();
+    if (!name) throw new Error("Agent 名称不能为空");
+    if (!role) throw new Error("Agent 角色标识不能为空");
+
+    const dup = this.db
+      .prepare("SELECT id FROM agents WHERE team_id = ? AND name = ? LIMIT 1")
+      .get(teamId, name) as SqlRow | undefined;
+    if (dup) {
+      throw new Error(`团队中已存在名为「${name}」的 Agent`);
+    }
+
     const now = Date.now();
     const id = crypto.randomUUID();
     const isCoord = Boolean(input.isCoordinator);
@@ -262,8 +274,8 @@ export class NexoDatabase {
       .run(
         id,
         teamId,
-        input.name,
-        input.role,
+        name,
+        role,
         isCoord ? 1 : 0,
         input.avatarIcon ?? "bot",
         input.accentColor ?? (input.runtime === "claude" ? "#d97706" : "#22c55e"),
@@ -297,6 +309,21 @@ export class NexoDatabase {
   updateAgent(agentId: string, patch: UpdateAgentInput): Agent {
     const current = this.getAgent(agentId);
     if (!current) throw new Error(`Agent not found: ${agentId}`);
+
+    const nextName = patch.name !== undefined ? patch.name.trim() : current.name;
+    const nextRole = patch.role !== undefined ? patch.role.trim() : current.role;
+    if (!nextName) throw new Error("Agent 名称不能为空");
+    if (!nextRole) throw new Error("Agent 角色标识不能为空");
+
+    if (nextName !== current.name) {
+      const dup = this.db
+        .prepare("SELECT id FROM agents WHERE team_id = ? AND name = ? AND id != ? LIMIT 1")
+        .get(current.teamId, nextName, agentId) as SqlRow | undefined;
+      if (dup) {
+        throw new Error(`团队中已存在名为「${nextName}」的 Agent`);
+      }
+    }
+
     const now = Date.now();
 
     if (patch.isCoordinator === true) {
@@ -306,6 +333,12 @@ export class NexoDatabase {
       this.db
         .prepare("UPDATE teams SET coordinator_agent_id = ?, updated_at = ? WHERE id = ?")
         .run(agentId, now, current.teamId);
+    } else if (patch.isCoordinator === false && current.isCoordinator) {
+      this.db
+        .prepare(
+          "UPDATE teams SET coordinator_agent_id = NULL, updated_at = ? WHERE id = ? AND coordinator_agent_id = ?"
+        )
+        .run(now, current.teamId, agentId);
     }
 
     const runtimeChanged = patch.runtime !== undefined && patch.runtime !== current.runtime;
@@ -313,14 +346,17 @@ export class NexoDatabase {
     this.db
       .prepare(
         `UPDATE agents
-         SET name = ?, role = ?, is_coordinator = ?, system_prompt = ?, runtime = ?, provider_id = ?, model = ?,
-             session_id = ?, access_mode = ?, allow_native_subagents = ?, skills_json = ?, updated_at = ?
+         SET name = ?, role = ?, is_coordinator = ?, avatar_icon = ?, accent_color = ?, system_prompt = ?,
+             runtime = ?, provider_id = ?, model = ?, session_id = ?, access_mode = ?,
+             allow_native_subagents = ?, skills_json = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
-        patch.name ?? current.name,
-        patch.role ?? current.role,
+        nextName,
+        nextRole,
         patch.isCoordinator !== undefined ? (patch.isCoordinator ? 1 : 0) : current.isCoordinator ? 1 : 0,
+        patch.avatarIcon ?? current.avatarIcon,
+        patch.accentColor ?? current.accentColor,
         patch.systemPrompt ?? current.systemPrompt,
         patch.runtime ?? current.runtime,
         patch.providerId !== undefined ? patch.providerId : current.providerId,
@@ -340,6 +376,33 @@ export class NexoDatabase {
       );
 
     return this.getAgent(agentId)!;
+  }
+
+  deleteAgent(agentId: string): Agent {
+    const current = this.getAgent(agentId);
+    if (!current) throw new Error(`Agent not found: ${agentId}`);
+    const now = Date.now();
+
+    // Unblock any peer agents waiting on tasks owned by the agent being deleted
+    this.db
+      .prepare(
+        `UPDATE agents
+         SET status = 'idle', waiting_reason = NULL, waiting_task_id = NULL, updated_at = ?
+         WHERE team_id = ?
+           AND id != ?
+           AND waiting_task_id IN (SELECT id FROM tasks WHERE assignee_agent_id = ?)`
+      )
+      .run(now, current.teamId, agentId, agentId);
+
+    // Clear team coordinator reference if this agent was the coordinator
+    this.db
+      .prepare(
+        "UPDATE teams SET coordinator_agent_id = NULL, updated_at = ? WHERE id = ? AND coordinator_agent_id = ?"
+      )
+      .run(now, current.teamId, agentId);
+
+    this.db.prepare("DELETE FROM agents WHERE id = ?").run(agentId);
+    return current;
   }
 
   updateAgentState(

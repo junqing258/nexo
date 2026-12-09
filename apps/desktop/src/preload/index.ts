@@ -14,6 +14,11 @@ const api: NexoDesktopApi = {
   providers: {
     getCcSwitchStatus: () => ipcRenderer.invoke("nexo:providers:getCcSwitchStatus"),
   },
+  skills: {
+    list: (teamId) => ipcRenderer.invoke("nexo:skills:list", teamId),
+    upsert: (input) => ipcRenderer.invoke("nexo:skills:upsert", input),
+    delete: (skillId) => ipcRenderer.invoke("nexo:skills:delete", skillId),
+  },
   team: {
     list: () => ipcRenderer.invoke("nexo:team:list"),
     create: (input) => ipcRenderer.invoke("nexo:team:create", input),
@@ -24,6 +29,7 @@ const api: NexoDesktopApi = {
   agent: {
     create: (teamId, input) => ipcRenderer.invoke("nexo:agent:create", teamId, input),
     update: (agentId, patch) => ipcRenderer.invoke("nexo:agent:update", agentId, patch),
+    delete: (agentId) => ipcRenderer.invoke("nexo:agent:delete", agentId),
     pause: (agentId) => ipcRenderer.invoke("nexo:agent:pause", agentId),
     resume: (agentId) => ipcRenderer.invoke("nexo:agent:resume", agentId),
     cancel: (agentId) => ipcRenderer.invoke("nexo:agent:cancel", agentId),

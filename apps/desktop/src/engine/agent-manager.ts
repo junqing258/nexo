@@ -6,6 +6,8 @@ import { ClaudeRuntimeAdapter } from "@nexo/runtime-claude";
 import { CodexRuntimeAdapter } from "@nexo/runtime-codex";
 import {
   DemoRuntimeAdapter,
+  discoverSkills,
+  resolveAgentSkills,
   RuntimeRegistry,
   type RuntimeExecutionInput,
 } from "@nexo/runtime-core";
@@ -20,6 +22,7 @@ import {
   type MessageToolStep,
   type NexoNotificationEvent,
   type RuntimeKind,
+  type SkillDefinition,
   type Task,
   type Team,
   type TeamSnapshot,
@@ -53,9 +56,11 @@ export class AgentManager extends EventEmitter {
   readonly mcp: NexoMcpServer;
   private readonly secrets: SecretProvider;
   private readonly ccSwitch?: CcSwitchProviderReader;
+  private readonly dataDir?: string;
   private readonly liveRegistry = new RuntimeRegistry();
   private readonly demoRegistry = new RuntimeRegistry();
   private readonly activeRuns = new Map<string, ActiveRunState>();
+  private readonly activeRunPromises = new Map<string, Promise<void>>();
   private readonly runningPromises = new Set<Promise<void>>();
   private stopped = false;
   private runtimeMode: "live" | "demo";
@@ -65,6 +70,7 @@ export class AgentManager extends EventEmitter {
     git: GitWorktreeManager;
     secrets: SecretProvider;
     ccSwitch?: CcSwitchProviderReader;
+    dataDir?: string;
     runtimeMode?: "live" | "demo";
   }) {
     super();
@@ -72,6 +78,7 @@ export class AgentManager extends EventEmitter {
     this.git = opts.git;
     this.secrets = opts.secrets;
     this.ccSwitch = opts.ccSwitch;
+    this.dataDir = opts.dataDir;
     this.runtimeMode = opts.runtimeMode ?? "demo";
 
     this.liveRegistry.register(new CodexRuntimeAdapter());
@@ -113,6 +120,15 @@ export class AgentManager extends EventEmitter {
 
   setRuntimeMode(mode: "live" | "demo"): void {
     this.runtimeMode = mode;
+  }
+
+  listSkills(teamId?: string): SkillDefinition[] {
+    const repoPath = teamId ? this.db.getTeam(teamId)?.repoPath : undefined;
+    return discoverSkills({
+      repoPath,
+      dataDir: this.dataDir,
+      includeBody: true,
+    });
   }
 
   private getAdapter(kind: RuntimeKind) {
@@ -168,6 +184,19 @@ export class AgentManager extends EventEmitter {
     return this.getTeamSnapshot(team.id);
   }
 
+  private emitTeamAgentsSynced(teamId: string, deletedAgentId?: string): void {
+    const team = this.db.getTeam(teamId);
+    if (!team) return;
+    const agents = this.db.listAgents(teamId);
+    this.emitStream({
+      type: "team.agents.synced",
+      teamId,
+      team,
+      agents,
+      deletedAgentId,
+    });
+  }
+
   async createAgent(teamId: string, input: CreateAgentInput): Promise<Agent> {
     const team = this.db.getTeam(teamId);
     if (!team) throw new Error(`Team not found: ${teamId}`);
@@ -180,15 +209,72 @@ export class AgentManager extends EventEmitter {
       agentRole: agent.role,
       accessMode: agent.accessMode,
     });
-    return this.db.updateAgentWorktree(agent.id, wt.worktreePath, wt.branch);
+    const finalAgent = this.db.updateAgentWorktree(agent.id, wt.worktreePath, wt.branch);
+    this.emitTeamAgentsSynced(teamId);
+    return finalAgent;
   }
 
   updateTeam(teamId: string, patch: UpdateTeamInput): Team {
-    return this.db.updateTeam(teamId, patch);
+    const updated = this.db.updateTeam(teamId, patch);
+    this.emitTeamAgentsSynced(teamId);
+    return updated;
   }
 
-  updateAgent(agentId: string, patch: UpdateAgentInput): Agent {
-    return this.db.updateAgent(agentId, patch);
+  async updateAgent(agentId: string, patch: UpdateAgentInput): Promise<Agent> {
+    const before = this.db.getAgent(agentId);
+    if (!before) throw new Error(`Agent not found: ${agentId}`);
+
+    let updated = this.db.updateAgent(agentId, patch);
+
+    if (patch.accessMode && patch.accessMode !== before.accessMode) {
+      const team = this.db.getTeam(updated.teamId);
+      if (team) {
+        if (
+          updated.accessMode === "read_write" &&
+          (!updated.worktreePath || updated.worktreePath === team.repoPath)
+        ) {
+          const wt = await this.git.ensureAgentWorktree({
+            repoPath: team.repoPath,
+            defaultBranch: team.defaultBranch,
+            teamId: team.id,
+            agentId: updated.id,
+            agentRole: updated.role,
+            accessMode: updated.accessMode,
+          });
+          updated = this.db.updateAgentWorktree(updated.id, wt.worktreePath, wt.branch);
+        } else if (
+          updated.accessMode === "read_only" &&
+          updated.worktreePath &&
+          updated.worktreePath !== team.repoPath
+        ) {
+          updated = this.db.updateAgentWorktree(updated.id, team.repoPath, team.defaultBranch);
+        }
+      }
+    }
+
+    this.emitTeamAgentsSynced(updated.teamId);
+    return updated;
+  }
+
+  async deleteAgent(agentId: string): Promise<void> {
+    const agent = this.db.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: ${agentId}`);
+    const team = this.db.getTeam(agent.teamId);
+
+    const runningPromise = this.activeRunPromises.get(agentId);
+    if (this.activeRuns.has(agentId)) {
+      await this.cancelAgent(agentId);
+    }
+    if (runningPromise) {
+      await runningPromise.catch(() => undefined);
+    }
+
+    if (team && agent.worktreePath && agent.worktreePath !== team.repoPath) {
+      await this.git.removeWorktree(team.repoPath, agent.worktreePath);
+    }
+
+    this.db.deleteAgent(agentId);
+    this.emitTeamAgentsSynced(agent.teamId, agentId);
   }
 
   getTeamSnapshot(teamId: string): TeamSnapshot {
@@ -342,8 +428,12 @@ export class AgentManager extends EventEmitter {
     if (!nextEvent) return;
 
     const runPromise = this.runQueueEvent(agent, nextEvent).finally(() => {
+      if (this.activeRunPromises.get(agentId) === runPromise) {
+        this.activeRunPromises.delete(agentId);
+      }
       this.runningPromises.delete(runPromise);
     });
+    this.activeRunPromises.set(agentId, runPromise);
     this.runningPromises.add(runPromise);
   }
 
@@ -432,6 +522,12 @@ export class AgentManager extends EventEmitter {
       }
     }
 
+    const discoveredSkills = discoverSkills({
+      repoPath: team.repoPath,
+      dataDir: this.dataDir,
+    });
+    const { matchedSkills, skillDirectories } = resolveAgentSkills(agent.skills, discoveredSkills);
+
     const execInput: RuntimeExecutionInput = {
       runId,
       teamId: team.id,
@@ -452,6 +548,8 @@ export class AgentManager extends EventEmitter {
       envOverrides: resolvedProvider?.env,
       codexConfig: resolvedProvider?.codexConfig,
       allowedSkills: agent.skills,
+      resolvedSkills: matchedSkills,
+      additionalDirectories: skillDirectories,
       timeoutSeconds: agent.budgetConfig.timeoutSeconds,
       abortSignal: abortController.signal,
     };
@@ -571,6 +669,10 @@ export class AgentManager extends EventEmitter {
     } finally {
       clearTimeout(timeoutHandle);
       this.activeRuns.delete(agent.id);
+    }
+
+    if (!this.db.getAgent(agent.id)) {
+      return;
     }
 
     this.db.finishExecutionRun(runId, {

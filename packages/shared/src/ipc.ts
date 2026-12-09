@@ -12,6 +12,7 @@ import type {
   NotificationLog,
   NotifyEventType,
   RuntimeKind,
+  SkillDefinition,
   Task,
   Team,
   TeamBudgetPolicy,
@@ -53,6 +54,8 @@ export interface UpdateAgentInput {
   name?: string;
   role?: string;
   isCoordinator?: boolean;
+  avatarIcon?: string;
+  accentColor?: string;
   systemPrompt?: string;
   runtime?: RuntimeKind;
   providerId?: string | null;
@@ -70,6 +73,13 @@ export interface UpsertNotificationChannelInput {
   events: NotifyEventType[];
   config: NotificationChannelConfig;
   secretValue?: string;
+}
+
+export interface UpsertSkillInput {
+  id?: string;
+  name: string;
+  description: string;
+  body: string;
 }
 
 export interface TeamSnapshot {
@@ -113,6 +123,13 @@ export type EngineStreamEvent =
       teamId: string;
       guardrailType: "max_hops" | "max_ping_pong" | "budget_warn" | "budget_cap" | "timeout";
       detail: string;
+    }
+  | {
+      type: "team.agents.synced";
+      teamId: string;
+      team: Team;
+      agents: Agent[];
+      deletedAgentId?: string;
     };
 
 export interface NexoDesktopApi {
@@ -134,6 +151,11 @@ export interface NexoDesktopApi {
   providers: {
     getCcSwitchStatus(): Promise<CcSwitchStatus>;
   };
+  skills: {
+    list(teamId?: string): Promise<SkillDefinition[]>;
+    upsert(input: UpsertSkillInput): Promise<SkillDefinition>;
+    delete(skillId: string): Promise<void>;
+  };
   team: {
     list(): Promise<Team[]>;
     create(input: CreateTeamInput): Promise<TeamSnapshot>;
@@ -144,6 +166,7 @@ export interface NexoDesktopApi {
   agent: {
     create(teamId: string, input: CreateAgentInput): Promise<Agent>;
     update(agentId: string, patch: UpdateAgentInput): Promise<Agent>;
+    delete(agentId: string): Promise<void>;
     pause(agentId: string): Promise<Agent>;
     resume(agentId: string): Promise<Agent>;
     cancel(agentId: string): Promise<void>;

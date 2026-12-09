@@ -1,6 +1,11 @@
-import type { AgentRuntimeAdapter, RuntimeEvent, RuntimeExecutionInput } from "@nexo/runtime-core";
+import {
+  buildSkillsPromptSection,
+  type AgentRuntimeAdapter,
+  type RuntimeEvent,
+  type RuntimeExecutionInput,
+} from "@nexo/runtime-core";
 
-interface CodexSdkThread {
+export interface CodexSdkThread {
   id: string | null;
   runStreamed(
     prompt: string,
@@ -8,14 +13,26 @@ interface CodexSdkThread {
   ): Promise<{ events: AsyncIterable<Record<string, unknown>> }>;
 }
 
-interface CodexSdkInstance {
+export interface CodexSdkInstance {
   startThread(options?: Record<string, unknown>): CodexSdkThread;
   resumeThread(threadId: string, options?: Record<string, unknown>): CodexSdkThread;
 }
 
+export type CodexSdkFactory = (opts?: Record<string, unknown>) => Promise<CodexSdkInstance> | CodexSdkInstance;
+
+function summarizeFileChanges(item: Record<string, unknown>): string {
+  const changes = Array.isArray(item.changes) ? (item.changes as Array<Record<string, unknown>>) : [];
+  if (changes.length === 0) return "file_change";
+  return changes
+    .map((c) => `${String(c.kind ?? "update")}: ${String(c.path ?? "")}`)
+    .join(", ")
+    .slice(0, 180);
+}
+
 /**
  * Adapter wrapping @openai/codex-sdk with unified RuntimeEvent normalization,
- * persistent thread resume, isolated Worktree cwd, and MCP collaboration server config.
+ * persistent thread resume, isolated Worktree cwd, file_change event visibility,
+ * skill injection, and non-destructive MCP collaboration server config.
  */
 export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
   readonly kind = "codex" as const;
@@ -24,6 +41,11 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
     string,
     { resolve: (decision: { approved: boolean; note?: string }) => void }
   >();
+  private readonly sdkFactory?: CodexSdkFactory;
+
+  constructor(opts?: { sdkFactory?: CodexSdkFactory }) {
+    this.sdkFactory = opts?.sdkFactory;
+  }
 
   async *execute(input: RuntimeExecutionInput): AsyncIterable<RuntimeEvent> {
     const controller = new AbortController();
@@ -32,16 +54,17 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
     input.abortSignal.addEventListener("abort", onParentAbort, { once: true });
 
     try {
-      const sdk = (await import("@openai/codex-sdk")) as unknown as {
-        Codex: new (opts?: Record<string, unknown>) => CodexSdkInstance;
-      };
-
       const existingFeatures =
         input.codexConfig?.features && typeof input.codexConfig.features === "object"
           ? (input.codexConfig.features as Record<string, unknown>)
           : {};
 
-      const codex = new sdk.Codex({
+      const existingMcpServers =
+        input.codexConfig?.mcp_servers && typeof input.codexConfig.mcp_servers === "object"
+          ? (input.codexConfig.mcp_servers as Record<string, unknown>)
+          : {};
+
+      const codexOpts: Record<string, unknown> = {
         apiKey: input.apiKey || process.env.OPENAI_API_KEY,
         ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
         config: {
@@ -51,6 +74,7 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
             multi_agent: input.allowNativeSubagents,
           },
           mcp_servers: {
+            ...existingMcpServers,
             nexo: {
               url: `${input.mcpServerUrl}/mcp`,
               http_headers: {
@@ -59,7 +83,15 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
             },
           },
         },
-      });
+      };
+
+      const codex: CodexSdkInstance = this.sdkFactory
+        ? await this.sdkFactory(codexOpts)
+        : new (
+            (await import("@openai/codex-sdk")) as unknown as {
+              Codex: new (opts?: Record<string, unknown>) => CodexSdkInstance;
+            }
+          ).Codex(codexOpts);
 
       const threadOptions: Record<string, unknown> = {
         workingDirectory: input.cwd,
@@ -67,6 +99,9 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
         sandboxMode: input.accessMode === "read_only" ? "read-only" : "workspace-write",
         approvalPolicy: "never",
         ...(input.model ? { model: input.model } : {}),
+        ...(input.additionalDirectories && input.additionalDirectories.length > 0
+          ? { additionalDirectories: input.additionalDirectories }
+          : {}),
       };
 
       const validResumeId =
@@ -76,13 +111,16 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
         ? codex.resumeThread(validResumeId, threadOptions)
         : codex.startThread(threadOptions);
 
-      const fullPrompt = `${input.systemPrompt}\n\n---\n\n${input.prompt}`;
+      const skillsSection = buildSkillsPromptSection(input.allowedSkills, input.resolvedSkills);
+      const effectiveSystemPrompt = skillsSection ? `${input.systemPrompt}\n${skillsSection}` : input.systemPrompt;
+      const fullPrompt = `${effectiveSystemPrompt}\n\n---\n\n${input.prompt}`;
       const { events } = await thread.runStreamed(fullPrompt, { signal: controller.signal });
 
       let resolvedSessionId = validResumeId ?? thread.id ?? "";
       let finalText = "";
       let inputTokens = 0;
       let outputTokens = 0;
+      const startedToolCallIds = new Set<string>();
 
       for await (const rawEvent of events) {
         const type = String(rawEvent.type ?? "");
@@ -95,21 +133,32 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
         } else if (type === "item.started") {
           const item = (rawEvent.item ?? {}) as Record<string, unknown>;
           const itemType = String(item.type ?? "");
+          const callId = String(item.id ?? "");
           const isSubagentItem =
             itemType === "collab_tool_call" || itemType.includes("subagent") || itemType.includes("agent_spawn");
           if (itemType === "command_execution" || itemType === "mcp_tool_call" || isSubagentItem) {
+            if (callId) startedToolCallIds.add(callId);
             yield {
               type: "tool_call_start",
-              callId: String(item.id ?? ""),
+              callId,
               toolName: isSubagentItem
                 ? `[subagent] ${String(item.tool ?? item.agent_role ?? itemType)}`
                 : String(item.tool ?? item.command ?? itemType),
               argsSummary: JSON.stringify(item.prompt ?? item.arguments ?? item.command ?? "").slice(0, 180),
             };
+          } else if (itemType === "file_change") {
+            if (callId) startedToolCallIds.add(callId);
+            yield {
+              type: "tool_call_start",
+              callId,
+              toolName: "file_change",
+              argsSummary: summarizeFileChanges(item),
+            };
           }
         } else if (type === "item.completed") {
           const item = (rawEvent.item ?? {}) as Record<string, unknown>;
           const itemType = String(item.type ?? "");
+          const callId = String(item.id ?? "");
           const isSubagentItem =
             itemType === "collab_tool_call" || itemType.includes("subagent") || itemType.includes("agent_spawn");
           if (itemType === "agent_message" && typeof item.text === "string") {
@@ -120,12 +169,29 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
           } else if (itemType === "command_execution" || itemType === "mcp_tool_call" || isSubagentItem) {
             yield {
               type: "tool_call_end",
-              callId: String(item.id ?? ""),
+              callId,
               toolName: isSubagentItem
                 ? `[subagent] ${String(item.tool ?? item.agent_role ?? itemType)}`
                 : String(item.tool ?? item.command ?? itemType),
               ok: item.status !== "failed",
               outputSummary: String(item.aggregated_output ?? item.result ?? "").slice(0, 200),
+            };
+          } else if (itemType === "file_change") {
+            const summary = summarizeFileChanges(item);
+            if (!callId || !startedToolCallIds.has(callId)) {
+              yield {
+                type: "tool_call_start",
+                callId,
+                toolName: "file_change",
+                argsSummary: summary,
+              };
+            }
+            yield {
+              type: "tool_call_end",
+              callId,
+              toolName: "file_change",
+              ok: item.status !== "failed",
+              outputSummary: summary,
             };
           }
         } else if (type === "turn.completed") {

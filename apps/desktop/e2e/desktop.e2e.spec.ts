@@ -112,6 +112,46 @@ test.describe("Nexo Electron Desktop E2E", () => {
     // Switch to Engine & API Keys tab and verify CC Switch read-only section renders
     await page.getByRole("tab", { name: /引擎与 API Keys/ }).click();
     await expect(page.getByText("CC Switch 模型供应商（只读同步）")).toBeVisible();
+
+    // Switch to Skills tab and create a custom Nexo skill
+    await page.getByRole("tab", { name: /Skills 技能库/ }).click();
+    await expect(page.getByText(/已发现本地 Skills/)).toBeVisible();
+    await page.getByPlaceholder(/SQL 安全审计/).fill("SQL 安全审计");
+    await page.getByPlaceholder(/sql-audit/).fill("sql-audit");
+    await page.getByPlaceholder(/简要描述适用场景/).fill("审查多租户 SQL 与 RLS");
+    await page.getByPlaceholder(/编写 Markdown 技能步骤/).fill("1. 检查所有表是否开启 RLS。");
+    await page.getByRole("button", { name: "保存 Skill" }).click();
+    await expect(page.getByText("SQL 安全审计").first()).toBeVisible();
+
+    await page.getByRole("button", { name: "关闭" }).click();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("manages team agents: creates, edits, and deletes an agent via Agent Management UI", async () => {
+    await page.getByRole("button", { name: /成员管理/ }).click();
+    await expect(page.getByText(/Agent 成员管理/)).toBeVisible();
+
+    // Create a new agent using preset
+    await page.getByRole("button", { name: "新增 Agent" }).click();
+    await expect(page.getByRole("heading", { name: "新增团队 Agent" })).toBeVisible();
+    await page.getByRole("button", { name: "代码审查员", exact: true }).click();
+    await page.getByRole("button", { name: "创建 Agent" }).click();
+
+    await expect(page.getByText(/1 位人类 · 5 位 Agent/)).toBeVisible();
+    await expect(page.getByText("代码审查员").first()).toBeVisible();
+
+    // Edit the newly created agent
+    const reviewerCard = page.locator("div", { hasText: "代码审查员" }).filter({ has: page.getByRole("button", { name: "编辑" }) }).last();
+    await reviewerCard.getByRole("button", { name: "编辑" }).click();
+    await expect(page.getByRole("heading", { name: /编辑 Agent · 代码审查员/ })).toBeVisible();
+    await page.locator("#agent-form-name").fill("安全审查专家");
+    await page.getByRole("button", { name: "保存修改" }).click();
+    await expect(page.getByText("安全审查专家").first()).toBeVisible();
+
+    // Delete the agent with inline confirmation
+    await page.getByRole("button", { name: "删除 安全审查专家" }).click();
+    await page.getByRole("button", { name: "确认删除" }).click();
+    await expect(page.getByText(/1 位人类 · 4 位 Agent/)).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 });

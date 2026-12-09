@@ -3,15 +3,19 @@ import type {
   Agent,
   ApprovalRequest,
   CcSwitchStatus,
+  CreateAgentInput,
   EngineStreamEvent,
   MemoryEntry,
   Message,
   MessageToolStep,
   NotificationChannel,
   NotificationLog,
+  SkillDefinition,
   Task,
   Team,
   TeamMetricsSummary,
+  UpdateAgentInput,
+  UpdateTeamInput,
 } from "@nexo/shared";
 
 export interface StreamingDraft {
@@ -45,6 +49,7 @@ interface NexoStore {
   inspectorTab: "tasks" | "diff" | "memory" | "approvals";
   settingsStatus: SettingsStatus | null;
   ccSwitchStatus: CcSwitchStatus | null;
+  skills: SkillDefinition[];
   notificationChannels: NotificationChannel[];
   notificationLogs: NotificationLog[];
   bannerNotice: string | null;
@@ -53,6 +58,11 @@ interface NexoStore {
   selectTeam: (teamId: string) => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshCcSwitch: () => Promise<void>;
+  refreshSkills: (teamId?: string) => Promise<void>;
+  createAgent: (teamId: string, input: CreateAgentInput) => Promise<Agent>;
+  updateAgent: (agentId: string, patch: UpdateAgentInput) => Promise<Agent>;
+  deleteAgent: (agentId: string) => Promise<void>;
+  updateTeam: (teamId: string, patch: UpdateTeamInput) => Promise<Team>;
   updateAgentProvider: (agentId: string, providerId: string | null) => Promise<void>;
   updateAgentSubagents: (agentId: string, allowNativeSubagents: boolean) => Promise<void>;
   refreshNotifications: () => Promise<void>;
@@ -81,6 +91,7 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   inspectorTab: "tasks",
   settingsStatus: null,
   ccSwitchStatus: null,
+  skills: [],
   notificationChannels: [],
   notificationLogs: [],
   bannerNotice: null,
@@ -103,9 +114,10 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   },
 
   selectTeam: async (teamId) => {
-    const [snapshot, metrics] = await Promise.all([
+    const [snapshot, metrics, skills] = await Promise.all([
       window.nexo.chat.getSnapshot(teamId),
       window.nexo.metrics.getSummary(teamId),
+      window.nexo.skills?.list ? window.nexo.skills.list(teamId) : Promise.resolve([]),
     ]);
     set({
       activeTeamId: teamId,
@@ -115,6 +127,7 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
       pendingApprovals: snapshot.pendingApprovals,
       memories: snapshot.memories,
       metrics,
+      skills,
       streamingByAgent: {},
       selectedAgentId: snapshot.agents[0]?.id ?? null,
     });
@@ -133,18 +146,109 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
     set({ ccSwitchStatus });
   },
 
+  refreshSkills: async (teamId) => {
+    const resolvedTeamId = teamId ?? get().activeTeamId ?? undefined;
+    const skills = window.nexo.skills?.list ? await window.nexo.skills.list(resolvedTeamId) : [];
+    set({ skills });
+  },
+
+  createAgent: async (teamId, input) => {
+    const created = await window.nexo.agent.create(teamId, input);
+    set((state) => {
+      if (state.activeTeamId !== teamId) return state;
+      const exists = state.agents.some((a) => a.id === created.id);
+      const baseAgents = created.isCoordinator
+        ? state.agents.map((a) => (a.id === created.id ? created : { ...a, isCoordinator: false }))
+        : state.agents;
+      const nextAgents = exists ? baseAgents : [...baseAgents, created];
+      const nextTeams = created.isCoordinator
+        ? state.teams.map((t) => (t.id === teamId ? { ...t, coordinatorAgentId: created.id } : t))
+        : state.teams;
+      return {
+        agents: nextAgents,
+        teams: nextTeams,
+        selectedAgentId: state.selectedAgentId ?? created.id,
+      };
+    });
+    return created;
+  },
+
+  updateAgent: async (agentId, patch) => {
+    const updated = await window.nexo.agent.update(agentId, patch);
+    set((state) => {
+      if (state.activeTeamId !== updated.teamId) return state;
+      const nextAgents = state.agents.map((a) => {
+        if (a.id === agentId) return updated;
+        if (patch.isCoordinator === true) return { ...a, isCoordinator: false };
+        return a;
+      });
+      const nextTeams =
+        patch.isCoordinator === true
+          ? state.teams.map((t) => (t.id === updated.teamId ? { ...t, coordinatorAgentId: updated.id } : t))
+          : patch.isCoordinator === false
+            ? state.teams.map((t) =>
+                t.id === updated.teamId && t.coordinatorAgentId === updated.id
+                  ? { ...t, coordinatorAgentId: null }
+                  : t
+              )
+            : state.teams;
+      return {
+        agents: nextAgents,
+        teams: nextTeams,
+      };
+    });
+    return updated;
+  },
+
+  deleteAgent: async (agentId) => {
+    await window.nexo.agent.delete(agentId);
+    set((state) => {
+      const target = state.agents.find((a) => a.id === agentId);
+      const nextAgents = state.agents.filter((a) => a.id !== agentId);
+      const nextStreaming = { ...state.streamingByAgent };
+      delete nextStreaming[agentId];
+      const nextSelected =
+        state.selectedAgentId === agentId ? (nextAgents[0]?.id ?? null) : state.selectedAgentId;
+      const nextTeams = target
+        ? state.teams.map((t) =>
+            t.id === target.teamId && t.coordinatorAgentId === agentId
+              ? { ...t, coordinatorAgentId: null }
+              : t
+          )
+        : state.teams;
+      return {
+        agents: nextAgents,
+        teams: nextTeams,
+        tasks: state.tasks.filter((t) => t.assigneeAgentId !== agentId),
+        pendingApprovals: state.pendingApprovals.filter((a) => a.agentId !== agentId),
+        streamingByAgent: nextStreaming,
+        selectedAgentId: nextSelected,
+      };
+    });
+  },
+
+  updateTeam: async (teamId, patch) => {
+    const updated = await window.nexo.team.update(teamId, patch);
+    set((state) => {
+      const nextTeams = state.teams.map((t) => (t.id === teamId ? updated : t));
+      const nextAgents =
+        state.activeTeamId === teamId && patch.coordinatorAgentId !== undefined
+          ? state.agents.map((a) => ({
+              ...a,
+              isCoordinator: a.id === patch.coordinatorAgentId,
+            }))
+          : state.agents;
+      return { teams: nextTeams, agents: nextAgents };
+    });
+    return updated;
+  },
+
   updateAgentProvider: async (agentId, providerId) => {
-    const updated = await window.nexo.agent.update(agentId, { providerId });
-    set((state) => ({
-      agents: state.agents.map((a) => (a.id === agentId ? updated : a)),
-    }));
+    await get().updateAgent(agentId, { providerId });
   },
 
   updateAgentSubagents: async (agentId, allowNativeSubagents) => {
-    const updated = await window.nexo.agent.update(agentId, { allowNativeSubagents });
-    set((state) => ({
-      agents: state.agents.map((a) => (a.id === agentId ? updated : a)),
-    }));
+    await get().updateAgent(agentId, { allowNativeSubagents });
   },
 
   refreshNotifications: async () => {
@@ -180,6 +284,41 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
 
   applyStreamEvent: (event) => {
     const state = get();
+
+    if (event.type === "team.agents.synced") {
+      const nextTeams = state.teams.map((t) => (t.id === event.team.id ? event.team : t));
+      if (event.teamId !== state.activeTeamId) {
+        set({ teams: nextTeams });
+        return;
+      }
+
+      const nextStreaming = { ...state.streamingByAgent };
+      if (event.deletedAgentId) {
+        delete nextStreaming[event.deletedAgentId];
+      }
+      const selectedStillExists = state.selectedAgentId
+        ? event.agents.some((a) => a.id === state.selectedAgentId)
+        : false;
+      const nextSelected = selectedStillExists ? state.selectedAgentId : (event.agents[0]?.id ?? null);
+
+      set({
+        teams: nextTeams,
+        agents: event.agents,
+        streamingByAgent: nextStreaming,
+        selectedAgentId: nextSelected,
+        ...(event.deletedAgentId
+          ? {
+              tasks: state.tasks.filter((t) => t.assigneeAgentId !== event.deletedAgentId),
+              pendingApprovals: state.pendingApprovals.filter((a) => a.agentId !== event.deletedAgentId),
+            }
+          : {}),
+      });
+      if (event.deletedAgentId) {
+        void get().refreshMetrics(event.teamId);
+      }
+      return;
+    }
+
     if (event.teamId !== state.activeTeamId) return;
 
     if (event.type === "message.created") {

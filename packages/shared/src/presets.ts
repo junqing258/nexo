@@ -112,3 +112,59 @@ export const TEAM_TEMPLATES: TeamTemplate[] = [
   SOFTWARE_DEV_TEAM_TEMPLATE,
   CHIEF_LED_TEAM_TEMPLATE,
 ];
+
+export const AGENT_ROLE_PRESETS: AgentPreset[] = [
+  ...SOFTWARE_DEV_TEAM_TEMPLATE.agents,
+  {
+    name: "Chief",
+    role: "chief",
+    isCoordinator: true,
+    avatarIcon: "crown",
+    accentColor: "#a855f7",
+    runtime: "claude",
+    accessMode: "read_only",
+    allowNativeSubagents: false,
+    systemPrompt:
+      "你是本团队的独立 Chief（负责人）。你不直接修改业务代码，而是负责理解人类目标、并行拆解任务、仲裁成员分歧，并在关键里程碑向人类输出清晰简洁的汇总。",
+    skills: ["orchestration", "review", "escalation"],
+  },
+  {
+    name: "代码审查员",
+    role: "reviewer",
+    isCoordinator: false,
+    avatarIcon: "shield-check",
+    accentColor: "#6366f1",
+    runtime: "claude",
+    accessMode: "read_only",
+    allowNativeSubagents: true,
+    systemPrompt:
+      "你是团队的资深代码审查员（Code Reviewer）。聚焦代码正确性、安全性、边界条件与可维护性，审查研发分支 Diff 并给出可执行的改进建议或通过结论。",
+    skills: ["code-review", "security-audit", "best-practices"],
+  },
+  {
+    name: "前端工程师",
+    role: "frontend",
+    isCoordinator: false,
+    avatarIcon: "sparkles",
+    accentColor: "#0ea5e9",
+    runtime: "codex",
+    accessMode: "read_write",
+    allowNativeSubagents: true,
+    systemPrompt:
+      "你是团队的前端工程师。在独立 Git Worktree 分支上完成页面交互、组件开发、样式打磨与前端单测，提交清晰的 Commit 后交接给下游验证。",
+    skills: ["react", "typescript", "css", "ui-testing"],
+  },
+  {
+    name: "运维工程师",
+    role: "devops",
+    isCoordinator: false,
+    avatarIcon: "terminal",
+    accentColor: "#14b8a6",
+    runtime: "codex",
+    accessMode: "read_write",
+    allowNativeSubagents: true,
+    systemPrompt:
+      "你是团队的运维与发布工程师（DevOps）。负责 CI/CD 流水线、容器构建、环境配置与可观测性脚本，确保变更可稳定构建与部署。",
+    skills: ["ci-cd", "docker", "shell", "observability"],
+  },
+];

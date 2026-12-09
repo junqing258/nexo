@@ -195,4 +195,100 @@ describe("@nexo/storage-sqlite NexoDatabase", () => {
     expect(db.listNotificationChannels()).toHaveLength(1);
     db.close();
   });
+
+  it("supports agent update (icon/color/coordinator unset), duplicate validation, and clean deletion", () => {
+    const db = new NexoDatabase(":memory:");
+    const team = db.createTeam({ name: "Agent CRUD Team", repoPath: "/tmp/repo" });
+    const pm = db.createAgent(team.id, {
+      name: "产品经理",
+      role: "pm",
+      isCoordinator: true,
+      systemPrompt: "pm prompt",
+      runtime: "claude",
+    });
+    const dev = db.createAgent(team.id, {
+      name: "研发工程师",
+      role: "developer",
+      systemPrompt: "dev prompt",
+      runtime: "codex",
+    });
+
+    // Reject duplicate name within the same team
+    expect(() =>
+      db.createAgent(team.id, {
+        name: "产品经理",
+        role: "pm2",
+        systemPrompt: "dup",
+        runtime: "claude",
+      })
+    ).toThrow(/已存在/);
+
+    // Update avatarIcon, accentColor, skills, and transfer coordinator
+    const updatedDev = db.updateAgent(dev.id, {
+      name: "全栈工程师",
+      avatarIcon: "sparkles",
+      accentColor: "#0ea5e9",
+      isCoordinator: true,
+      skills: ["typescript", "react"],
+    });
+    expect(updatedDev.name).toBe("全栈工程师");
+    expect(updatedDev.avatarIcon).toBe("sparkles");
+    expect(updatedDev.accentColor).toBe("#0ea5e9");
+    expect(updatedDev.isCoordinator).toBe(true);
+    expect(updatedDev.skills).toEqual(["typescript", "react"]);
+    expect(db.getTeam(team.id)?.coordinatorAgentId).toBe(dev.id);
+    expect(db.getAgent(pm.id)?.isCoordinator).toBe(false);
+
+    // Unsetting isCoordinator clears team.coordinatorAgentId
+    const demoted = db.updateAgent(dev.id, { isCoordinator: false });
+    expect(demoted.isCoordinator).toBe(false);
+    expect(db.getTeam(team.id)?.coordinatorAgentId).toBeNull();
+
+    // Re-promote dev, create message + memory + blocking task, then delete dev
+    db.updateAgent(dev.id, { isCoordinator: true });
+    db.appendMessage({
+      teamId: team.id,
+      senderType: "agent",
+      senderAgentId: dev.id,
+      content: "完成编码",
+    });
+    db.writeMemory({
+      teamId: team.id,
+      category: "general",
+      title: "部署说明",
+      content: "docker compose up",
+      authorAgentId: dev.id,
+    });
+    const task = db.createTask({
+      teamId: team.id,
+      rootRequestId: "req-1",
+      creatorType: "agent",
+      creatorAgentId: pm.id,
+      assigneeAgentId: dev.id,
+      title: "修复缺陷",
+      description: "Fix bug",
+      blocksCreator: true,
+    });
+    db.updateAgentState(pm.id, "waiting", "waiting_for_fix", task.id);
+
+    const deleted = db.deleteAgent(dev.id);
+    expect(deleted.id).toBe(dev.id);
+    expect(db.getAgent(dev.id)).toBeNull();
+    expect(db.getTeam(team.id)?.coordinatorAgentId).toBeNull();
+
+    // Peer agent waiting on deleted agent's task is cleanly unblocked
+    const refreshedPm = db.getAgent(pm.id)!;
+    expect(refreshedPm.status).toBe("idle");
+    expect(refreshedPm.waitingReason).toBeNull();
+    expect(refreshedPm.waitingTaskId).toBeNull();
+
+    // Historical messages and shared memories are preserved
+    expect(db.listMessages(team.id)).toHaveLength(1);
+    expect(db.listMessages(team.id)[0]!.senderAgentId).toBeNull();
+    expect(db.listMemories(team.id)).toHaveLength(1);
+    expect(db.listMemories(team.id)[0]!.authorAgentId).toBeNull();
+
+    expect(() => db.deleteAgent("non-existent")).toThrow();
+    db.close();
+  });
 });

@@ -58,6 +58,9 @@ export function resolveTargetsForHumanMessage(
   return {
     mode: "none",
     targetAgentIds: [],
-    systemHint: "当前团队为纯手动路由模式，请使用 @角色名 指定要唤醒的 Agent。",
+    systemHint:
+      team.coordinatorMode === "manual_only"
+        ? "当前团队为纯手动路由模式，请使用 @角色名 指定要唤醒的 Agent。"
+        : "当前团队尚未指定默认协调者，请在成员管理中指定协调者或使用 @角色名 指定要唤醒的 Agent。",
   };
 }

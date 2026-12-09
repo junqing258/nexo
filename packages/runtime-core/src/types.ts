@@ -1,4 +1,4 @@
-import type { AccessMode, RuntimeKind } from "@nexo/shared";
+import type { AccessMode, RuntimeKind, SkillDefinition } from "@nexo/shared";
 
 export interface RuntimeExecutionInput {
   runId: string;
@@ -20,6 +20,8 @@ export interface RuntimeExecutionInput {
   envOverrides?: Record<string, string>;
   codexConfig?: Record<string, unknown>;
   allowedSkills: string[];
+  resolvedSkills?: SkillDefinition[];
+  additionalDirectories?: string[];
   timeoutSeconds: number;
   abortSignal: AbortSignal;
 }

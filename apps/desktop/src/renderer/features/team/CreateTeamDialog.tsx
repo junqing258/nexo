@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { FolderSearch } from "lucide-react";
+import { Check, FolderSearch } from "lucide-react";
 import { TEAM_TEMPLATES } from "@nexo/shared";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -48,50 +49,70 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3.5">
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground/85">团队名称</label>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-ink">团队名称</label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：AI 软件开发团队" />
           </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground/85">本机项目仓库路径</label>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-ink">本机项目仓库路径</label>
             <div className="flex gap-2">
               <Input
                 value={repoPath}
                 onChange={(e) => setRepoPath(e.target.value)}
                 placeholder="/path/to/your/git-repo"
               />
-              <Button variant="outline" onClick={() => void handlePickRepo()}>
+              <Button variant="secondary" size="sm" className="h-10 shrink-0 px-4" onClick={() => void handlePickRepo()}>
                 <FolderSearch className="h-3.5 w-3.5" />
                 选择目录
               </Button>
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-foreground/85">团队角色与协调模板</label>
-            <div className="space-y-2">
-              {TEAM_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  onClick={() => setTemplateId(tpl.id)}
-                  className={cn(
-                    "w-full rounded-lg border p-3 text-left transition-colors cursor-pointer",
-                    templateId === tpl.id
-                      ? "border-foreground/50 bg-accent"
-                      : "border-border bg-surface-input hover:bg-accent/50"
-                  )}
-                >
-                  <div className="text-xs font-semibold text-foreground">{tpl.name}</div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">{tpl.description}</div>
-                </button>
-              ))}
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-ink">团队角色与协调模板</label>
+            <div className="space-y-2.5">
+              {TEAM_TEMPLATES.map((tpl, idx) => {
+                const selected = templateId === tpl.id;
+                const meshClass = idx === 0 ? "oai-mesh-sunrise" : "oai-mesh-dusk";
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setTemplateId(tpl.id)}
+                    className={cn(
+                      "flex w-full items-start gap-3.5 rounded-[6px] border p-3.5 text-left transition-colors duration-150 cursor-pointer",
+                      selected
+                        ? "border-ink bg-soft-cloud"
+                        : "border-hairline bg-canvas hover:bg-soft-cloud/60"
+                    )}
+                  >
+                    <span className={cn("mt-0.5 h-10 w-10 shrink-0 rounded-[6px]", meshClass)} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13px] font-medium text-ink">{tpl.name}</span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {tpl.agents.length} 位 Agent
+                          </Badge>
+                        </div>
+                        {selected && (
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                            <Check className="h-3 w-3" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-xs leading-relaxed text-graphite">{tpl.description}</div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button variant="secondary" onClick={() => onOpenChange(false)}>
               取消
             </Button>
             <Button onClick={() => void handleCreate()} disabled={!name.trim() || !repoPath.trim()}>

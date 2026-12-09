@@ -22,8 +22,10 @@ import type {
   UpdateAgentInput,
   UpdateTeamInput,
   UpsertNotificationChannelInput,
+  UpsertSkillInput,
 } from "@nexo/shared";
 import { CcSwitchProviderReader } from "@nexo/provider-ccswitch";
+import { deleteNexoSkill, upsertNexoSkill } from "@nexo/runtime-core";
 import { NexoDatabase } from "@nexo/storage-sqlite";
 import { GitWorktreeManager } from "@nexo/workspace-git";
 import { AgentManager } from "../engine/agent-manager.js";
@@ -53,7 +55,7 @@ function resolveAppIconPath(): string | undefined {
 }
 
 function getWindowBackgroundColor(): string {
-  return nativeTheme.shouldUseDarkColors ? "#141414" : "#ffffff";
+  return nativeTheme.shouldUseDarkColors ? "#0d0d0d" : "#ffffff";
 }
 
 function createAppWindow(initialTeamId?: string): BrowserWindow {
@@ -145,6 +147,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle("nexo:providers:getCcSwitchStatus", () => ccSwitch.getStatus());
 
+  ipcMain.handle("nexo:skills:list", (_e, teamId?: string) => agentManager.listSkills(teamId));
+  ipcMain.handle("nexo:skills:upsert", (_e, input: UpsertSkillInput) => upsertNexoSkill(DATA_DIR, input));
+  ipcMain.handle("nexo:skills:delete", (_e, skillId: string) => deleteNexoSkill(DATA_DIR, skillId));
+
   ipcMain.handle("nexo:settings:saveApiKey", (_e, provider: "openai" | "anthropic", apiKey: string) => {
     secrets.setSecret(`api_key:${provider}`, apiKey.trim());
   });
@@ -169,6 +175,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("nexo:agent:update", (_e, agentId: string, patch: UpdateAgentInput) =>
     agentManager.updateAgent(agentId, patch)
   );
+  ipcMain.handle("nexo:agent:delete", (_e, agentId: string) => agentManager.deleteAgent(agentId));
   ipcMain.handle("nexo:agent:pause", (_e, agentId: string) => agentManager.pauseAgent(agentId));
   ipcMain.handle("nexo:agent:resume", (_e, agentId: string) => agentManager.resumeAgent(agentId));
   ipcMain.handle("nexo:agent:cancel", (_e, agentId: string) => agentManager.cancelAgent(agentId));
@@ -240,6 +247,7 @@ async function bootstrap(): Promise<void> {
     git: gitManager,
     secrets,
     ccSwitch,
+    dataDir: DATA_DIR,
     runtimeMode: forcedMode ?? (hasLiveCreds ? "live" : "demo"),
   });
 

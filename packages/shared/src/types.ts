@@ -46,6 +46,18 @@ export interface ProviderProfile {
   hasCredentials: boolean;
 }
 
+export type SkillSource = "project" | "nexo" | "user";
+
+export interface SkillDefinition {
+  id: string;
+  name: string;
+  description: string;
+  source: SkillSource;
+  filePath: string;
+  dirPath: string;
+  body?: string;
+}
+
 export interface CcSwitchStatus {
   available: boolean;
   dbPath: string;
