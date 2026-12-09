@@ -60,8 +60,8 @@ export function splitTextWithMentions(text: string): Array<{ type: "text" | "men
 function decorateMentions(children: React.ReactNode, variant: "default" | "human"): React.ReactNode {
   const pillClass =
     variant === "human"
-      ? "inline-flex items-center rounded-[6px] border border-brand/20 bg-card px-1.5 py-0.5 text-[12px] font-medium leading-none text-brand align-baseline"
-      : "inline-flex items-center rounded-[6px] bg-brand-soft px-1.5 py-0.5 text-[12px] font-medium leading-none text-brand align-baseline";
+      ? "inline-flex items-center rounded-[4px] border border-hairline bg-canvas px-1.5 py-0.5 text-[12px] font-medium leading-none text-ink align-baseline"
+      : "inline-flex items-center rounded-[4px] bg-soft-cloud px-1.5 py-0.5 text-[12px] font-medium leading-none text-ink align-baseline";
 
   return React.Children.map(children, (child, idx) => {
     if (typeof child !== "string" || !child.includes("@")) {
@@ -130,22 +130,22 @@ function CodeBlock({
   return (
     <div
       className={cn(
-        "nexo-code-block my-3 overflow-hidden rounded-[12px] border border-hairline",
-        variant === "human" ? "bg-card" : "bg-surface-code"
+        "nexo-code-block my-3 overflow-hidden rounded-[6px] border border-hairline",
+        variant === "human" ? "bg-canvas" : "bg-surface-code"
       )}
     >
-      <div className="flex items-center justify-between border-b border-hairline bg-soft-cloud/60 px-3.5 py-1.5 text-[11px] text-steel">
+      <div className="flex items-center justify-between border-b border-hairline bg-soft-cloud px-3.5 py-1.5 text-[11px] text-steel">
         <span className="font-mono font-medium lowercase tracking-tight text-graphite">{language}</span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1 rounded-[6px] px-2 py-0.5 text-[11px] font-medium text-steel transition-colors hover:bg-surface-pill hover:text-ink cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-[4px] px-2 py-0.5 text-[11px] font-medium text-steel transition-colors hover:bg-surface-pill hover:text-ink cursor-pointer"
           aria-label="复制代码"
         >
           {copied ? (
             <>
-              <Check className="h-3 w-3 text-brand" />
-              <span className="text-brand">已复制</span>
+              <Check className="h-3 w-3 text-ink" />
+              <span className="text-ink">已复制</span>
             </>
           ) : (
             <>
@@ -170,8 +170,8 @@ const REHYPE_PLUGINS: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
 function createMarkdownComponents(variant: "default" | "human"): Components {
   const inlineCodeClass =
     variant === "human"
-      ? "rounded-[6px] border border-hairline bg-card px-1.5 py-0.5 font-mono text-[0.86em] text-ink"
-      : "rounded-[6px] bg-soft-cloud px-1.5 py-0.5 font-mono text-[0.86em] text-ink";
+      ? "rounded-[4px] border border-hairline bg-canvas px-1.5 py-0.5 font-mono text-[0.86em] text-ink"
+      : "rounded-[4px] bg-soft-cloud px-1.5 py-0.5 font-mono text-[0.86em] text-ink";
 
   return {
     p: ({ children }) => (
@@ -264,7 +264,7 @@ function createMarkdownComponents(variant: "default" | "human"): Components {
           href={href}
           target={isExternal ? "_blank" : undefined}
           rel={isExternal ? "noopener noreferrer" : undefined}
-          className="font-medium text-brand underline decoration-brand/35 underline-offset-2 transition-colors hover:decoration-brand"
+          className="font-medium text-ink underline decoration-steel underline-offset-2 transition-colors hover:decoration-ink"
         >
           {children}
         </a>
@@ -294,13 +294,13 @@ function createMarkdownComponents(variant: "default" | "human"): Components {
       );
     },
     table: ({ children }) => (
-      <div className="my-3 overflow-x-auto rounded-[12px] border border-hairline first:mt-0 last:mb-0">
+      <div className="my-3 overflow-x-auto rounded-[6px] border border-hairline first:mt-0 last:mb-0">
         <table className="w-full border-collapse text-left text-[12px] leading-[1.5]">
           {children}
         </table>
       </div>
     ),
-    thead: ({ children }) => <thead className="bg-soft-cloud/80 text-ink">{children}</thead>,
+    thead: ({ children }) => <thead className="bg-soft-cloud text-ink">{children}</thead>,
     tbody: ({ children }) => <tbody className="divide-y divide-hairline">{children}</tbody>,
     tr: ({ children }) => <tr className="border-b border-hairline last:border-b-0">{children}</tr>,
     th: ({ children }) => (
@@ -316,7 +316,7 @@ function createMarkdownComponents(variant: "default" | "human"): Components {
         src={src}
         alt={alt ?? ""}
         loading="lazy"
-        className="my-2 max-h-96 max-w-full rounded-[12px] border border-hairline object-contain"
+        className="my-2 max-h-96 max-w-full rounded-[6px] border border-hairline object-contain"
       />
     ),
   };

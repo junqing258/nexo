@@ -140,7 +140,7 @@ export function InspectorDrawer() {
         <div className="flex-1 overflow-y-auto px-4 pb-5">
           <TabsContent value="tasks" className="space-y-3">
             {tasks.length === 0 ? (
-              <div className="rounded-[14px] border border-hairline bg-surface-chat px-4 py-10 text-center text-xs text-steel">
+              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-10 text-center text-xs text-steel">
                 暂无任务流转记录
               </div>
             ) : (
@@ -156,7 +156,7 @@ export function InspectorDrawer() {
                             task.status === "completed"
                               ? "success"
                               : task.status === "in_progress"
-                                ? "brand"
+                                ? "default"
                                 : "outline"
                           }
                         >
@@ -170,7 +170,7 @@ export function InspectorDrawer() {
                         {task.hopCount}
                       </div>
                       {task.outputBranch && (
-                        <div className="inline-flex items-center rounded-[6px] bg-soft-cloud px-2 py-0.5 font-mono text-[11px] text-charcoal">
+                        <div className="inline-flex items-center rounded-[4px] bg-soft-cloud px-2 py-0.5 font-mono text-[11px] text-charcoal">
                           分支：{task.outputBranch}
                         </div>
                       )}
@@ -201,7 +201,7 @@ export function InspectorDrawer() {
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-3 text-xs">
-                    <div className="space-y-1 rounded-[10px] bg-soft-cloud/80 p-3 text-[11px]">
+                    <div className="space-y-1 rounded-[6px] bg-soft-cloud p-3 text-[11px]">
                       <div className="break-all text-graphite">
                         路径：{selectedAgent.worktreePath ?? "未绑定"}
                       </div>
@@ -217,7 +217,7 @@ export function InspectorDrawer() {
                       <select
                         value={selectedAgent.providerId ?? "cc-switch:active"}
                         onChange={(e) => void updateAgentProvider(selectedAgent.id, e.target.value)}
-                        className="h-9.5 w-full rounded-[10px] border border-input bg-surface-input px-3 text-xs text-ink transition-all focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-focus-ring"
+                        className="h-9.5 w-full rounded-full border border-input bg-surface-input px-3.5 text-xs text-ink transition-colors focus:outline-none focus:ring-2 focus:ring-focus-ring"
                       >
                         <option value="cc-switch:active">跟随 CC Switch 当前启用（自动回退手动 Key）</option>
                         {(ccSwitchStatus?.providers ?? [])
@@ -233,7 +233,7 @@ export function InspectorDrawer() {
                       </select>
                     </div>
 
-                    <div className="flex items-center justify-between gap-3 rounded-[10px] bg-soft-cloud/80 px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-3 rounded-[6px] bg-soft-cloud px-3 py-2.5">
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-ink">允许引擎原生 Subagent</div>
                         <div className="mt-0.5 text-[11px] leading-snug text-graphite">
@@ -303,7 +303,7 @@ export function InspectorDrawer() {
                     </div>
 
                     {confirmDelete && (
-                      <div className="space-y-2 rounded-[12px] border border-danger-border bg-danger-soft p-3 text-xs">
+                      <div className="space-y-2 rounded-[6px] border border-danger-border bg-danger-soft p-3 text-xs">
                         <p className="text-charcoal">
                           确认删除「{selectedAgent.name}」？
                           {selectedAgent.accessMode === "read_write" ? "其独立 Git Worktree 将被清理，" : ""}
@@ -334,9 +334,9 @@ export function InspectorDrawer() {
                   </CardContent>
                 </Card>
 
-                {/* Crisp Diff Card */}
-                <div className="overflow-hidden rounded-[14px] border border-hairline bg-card shadow-[0_1px_3px_rgba(0,0,0,0.025)]">
-                  <div className="flex items-center justify-between border-b border-hairline bg-soft-cloud/60 px-4 py-2.5">
+                {/* Flat Editorial Diff Card */}
+                <div className="overflow-hidden rounded-[6px] border border-hairline bg-card">
+                  <div className="flex items-center justify-between border-b border-hairline bg-soft-cloud px-4 py-2.5">
                     <span className="text-xs font-medium text-ink">
                       变更文件（{diffState?.changedFiles.length ?? 0}）
                     </span>
@@ -356,7 +356,7 @@ export function InspectorDrawer() {
                 </div>
               </>
             ) : (
-              <div className="rounded-[14px] border border-hairline bg-surface-chat px-4 py-10 text-center text-xs text-steel">
+              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-10 text-center text-xs text-steel">
                 请点击底部状态栏选择 Agent
               </div>
             )}
@@ -364,7 +364,7 @@ export function InspectorDrawer() {
 
           <TabsContent value="memory" className="space-y-3">
             {memories.length === 0 ? (
-              <div className="rounded-[14px] border border-hairline bg-surface-chat px-4 py-10 text-center text-xs leading-relaxed text-steel">
+              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-10 text-center text-xs leading-relaxed text-steel">
                 暂无共享记忆（架构师、PM 等沉淀的共识将在此跨引擎共享）
               </div>
             ) : (
@@ -398,7 +398,7 @@ export function InspectorDrawer() {
 
           <TabsContent value="approvals" className="space-y-3">
             {pendingApprovals.length === 0 ? (
-              <div className="rounded-[14px] border border-hairline bg-surface-chat px-4 py-10 text-center text-xs text-steel">
+              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-10 text-center text-xs text-steel">
                 当前无待处理审批
               </div>
             ) : (
@@ -411,11 +411,11 @@ export function InspectorDrawer() {
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-3">
-                    <pre className="max-h-36 overflow-auto rounded-[10px] border border-hairline bg-surface-code p-2.5 font-mono text-[11px] text-charcoal">
+                    <pre className="max-h-36 overflow-auto rounded-[6px] border border-hairline bg-surface-code p-2.5 font-mono text-[11px] text-charcoal">
                       {JSON.stringify(a.payload, null, 2)}
                     </pre>
                     <div className="flex gap-2">
-                      <Button size="sm" variant="brand" onClick={() => void decideApproval(a.id, true)}>
+                      <Button size="sm" variant="default" onClick={() => void decideApproval(a.id, true)}>
                         批准
                       </Button>
                       <Button size="sm" variant="destructive" onClick={() => void decideApproval(a.id, false)}>
@@ -437,7 +437,7 @@ export function InspectorDrawer() {
                   className={cn(
                     "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
                     logAgentFilter === "all"
-                      ? "bg-brand-soft text-brand"
+                      ? "bg-primary text-primary-foreground"
                       : "bg-soft-cloud text-graphite hover:text-ink"
                   )}
                 >
@@ -451,7 +451,7 @@ export function InspectorDrawer() {
                     className={cn(
                       "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
                       logAgentFilter === a.id
-                        ? "bg-brand-soft text-brand"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-soft-cloud text-graphite hover:text-ink"
                     )}
                   >
@@ -480,7 +480,7 @@ export function InspectorDrawer() {
             </div>
 
             {filteredRuns.length === 0 ? (
-              <div className="rounded-[14px] border border-hairline bg-surface-chat px-4 py-10 text-center text-xs text-steel">
+              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-10 text-center text-xs text-steel">
                 暂无执行日志记录
               </div>
             ) : (
@@ -497,7 +497,7 @@ export function InspectorDrawer() {
                     run.durationMs !== null ? `${(run.durationMs / 1000).toFixed(1)}s` : "进行中";
 
                   return (
-                    <Card key={run.id} className={cn(isExpanded && "border-brand/40")}>
+                    <Card key={run.id} className={cn(isExpanded && "border-ink/40")}>
                       <CardHeader className="pb-2">
                         <button
                           type="button"
@@ -508,7 +508,7 @@ export function InspectorDrawer() {
                             <ChevronRight
                               className={cn(
                                 "h-3.5 w-3.5 shrink-0 text-steel transition-transform",
-                                isExpanded && "rotate-90 text-brand"
+                                isExpanded && "rotate-90 text-ink"
                               )}
                             />
                             <CardTitle className="truncate text-[13px]">
@@ -550,7 +550,7 @@ export function InspectorDrawer() {
                         )}
 
                         {run.errorSummary && (
-                          <div className="rounded-[10px] border border-danger-border bg-danger-soft px-2.5 py-1.5 text-destructive">
+                          <div className="rounded-[6px] border border-danger-border bg-danger-soft px-2.5 py-1.5 text-destructive">
                             {run.errorSummary}
                           </div>
                         )}
@@ -562,7 +562,7 @@ export function InspectorDrawer() {
                             ) : runDetail && runDetail.run.id === run.id ? (
                               <>
                                 {runDetail.logFilePath && (
-                                  <div className="space-y-1.5 rounded-[10px] bg-soft-cloud/80 p-2.5">
+                                  <div className="space-y-1.5 rounded-[6px] bg-soft-cloud p-2.5">
                                     <div className="break-all font-mono text-[10px] text-graphite">
                                       {runDetail.logFilePath}
                                     </div>
@@ -602,10 +602,10 @@ export function InspectorDrawer() {
                                         <div
                                           key={step.callId}
                                           className={cn(
-                                            "rounded-[8px] border px-2.5 py-1.5",
+                                            "rounded-[6px] border px-2.5 py-1.5",
                                             step.ok === false
                                               ? "border-danger-border bg-danger-soft text-destructive"
-                                              : "border-hairline bg-surface-chat text-charcoal"
+                                              : "border-hairline bg-soft-cloud text-charcoal"
                                           )}
                                         >
                                           <div className="flex items-center justify-between gap-1">
@@ -628,7 +628,7 @@ export function InspectorDrawer() {
                                     底层引擎原始日志（{runDetail.entries.length} 条）
                                   </div>
                                   {runDetail.entries.length === 0 ? (
-                                    <div className="rounded-[8px] bg-soft-cloud/80 px-2.5 py-2 text-steel">
+                                    <div className="rounded-[6px] bg-soft-cloud px-2.5 py-2 text-steel">
                                       {runDetail.logFilePath
                                         ? "未解析到可展示的结构化条目"
                                         : "未在本机找到对应的原始 JSONL 日志（Demo 模式或会话已清理）"}
@@ -639,10 +639,10 @@ export function InspectorDrawer() {
                                         <div
                                           key={`${entry.lineNumber}-${entry.title}`}
                                           className={cn(
-                                            "rounded-[8px] border px-2.5 py-1.5",
+                                            "rounded-[6px] border px-2.5 py-1.5",
                                             entry.kind === "error" || entry.ok === false
                                               ? "border-danger-border bg-danger-soft text-destructive"
-                                              : "border-hairline bg-surface-chat text-charcoal"
+                                              : "border-hairline bg-soft-cloud text-charcoal"
                                           )}
                                         >
                                           <div className="flex items-center justify-between gap-1 font-medium">

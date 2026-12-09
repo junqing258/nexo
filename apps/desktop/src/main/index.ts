@@ -67,7 +67,7 @@ function resolveAppIconPath(): string | undefined {
 }
 
 function getWindowBackgroundColor(): string {
-  return nativeTheme.shouldUseDarkColors ? "#121214" : "#fafafa";
+  return nativeTheme.shouldUseDarkColors ? "#0d0d0d" : "#ffffff";
 }
 
 function createBrowserWindow(opts: CreateManagedWindowOptions): ManagedWindow {

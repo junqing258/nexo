@@ -35,8 +35,8 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       className={cn(
         variant === "underline"
-          ? "inline-flex items-center justify-center whitespace-nowrap border-b-[2px] border-transparent px-2.5 py-2.5 text-xs font-medium leading-none text-steel transition-colors duration-150 cursor-pointer hover:text-ink data-[state=active]:border-brand data-[state=active]:text-ink"
-          : "inline-flex items-center justify-center whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-medium leading-none text-graphite transition-all duration-150 cursor-pointer hover:text-ink data-[state=active]:bg-card data-[state=active]:text-ink data-[state=active]:shadow-lift",
+          ? "inline-flex items-center justify-center whitespace-nowrap border-b-[2px] border-transparent px-2.5 py-2.5 text-xs font-medium leading-none text-steel transition-colors duration-150 cursor-pointer hover:text-ink data-[state=active]:border-ink data-[state=active]:text-ink"
+          : "inline-flex items-center justify-center whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-medium leading-none text-graphite transition-all duration-150 cursor-pointer hover:text-ink data-[state=active]:bg-canvas data-[state=active]:text-ink data-[state=active]:shadow-lift",
         className
       )}
       {...props}

@@ -8,15 +8,14 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default: "border-transparent bg-primary text-primary-foreground",
-        brand: "border-transparent bg-brand-soft text-brand",
-        secondary: "border-transparent bg-soft-cloud text-graphite",
-        outline: "border-hairline bg-card text-steel",
+        secondary: "border-transparent bg-soft-cloud text-charcoal",
+        outline: "border-hairline bg-canvas text-graphite",
         destructive: "border-danger-border bg-danger-soft text-destructive",
-        success: "border-transparent bg-brand-soft text-brand",
-        new: "border-transparent bg-brand text-brand-foreground",
-        warning: "border-transparent bg-warning-soft text-accent-ember",
+        success: "border-transparent bg-soft-cloud text-ink",
+        new: "border-transparent bg-primary text-primary-foreground",
+        warning: "border-transparent bg-warning-soft text-ink",
         info: "border-transparent bg-soft-cloud text-charcoal",
-        code: "rounded-[6px] border-transparent bg-soft-cloud px-1.5 py-0.5 font-mono text-graphite",
+        code: "rounded-[4px] border-transparent bg-soft-cloud px-1.5 py-0.5 font-mono text-charcoal",
       },
     },
     defaultVariants: {

@@ -136,7 +136,7 @@ export function App() {
       data-window-mode={isDetached ? "detached" : "main"}
       className="flex h-screen w-screen overflow-hidden bg-background text-foreground"
     >
-      {/* Full-Height Pure-White Left Navigation Rail — Main Window Only */}
+      {/* Full-Height Soft-Cloud Left Navigation Rail — Main Window Only */}
       {!isDetached && (
         <aside
           data-testid="team-sidebar"
@@ -145,10 +145,10 @@ export function App() {
           {/* Integrated macOS Traffic-Light Drag Region */}
           <div className="titlebar-drag flex h-11 shrink-0 items-center justify-end px-3" />
 
-          {/* Studio Brand Lockup */}
+          {/* OpenAI Monochrome Brand Lockup */}
           <div className="flex items-center justify-between px-4 pb-3 pt-0.5">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-brand-foreground shadow-[0_1px_2px_rgba(30,158,114,0.22)]">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
                 <NexoLogo variant="mono" className="h-3.5 w-3.5" />
               </span>
               <span className="text-[15px] font-semibold tracking-[-0.02em] text-ink">nexo</span>
@@ -166,7 +166,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setCreateTeamOpen(true)}
-              className="flex w-full items-center gap-2.5 rounded-full px-3 py-2 text-[13px] font-medium text-charcoal transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+              className="flex w-full items-center gap-2.5 rounded-full px-3 py-2 text-[13px] font-medium text-charcoal transition-colors hover:bg-canvas/75 hover:text-ink cursor-pointer"
             >
               <SquarePen className="h-4 w-4 text-graphite" />
               <span>新建团队</span>
@@ -178,7 +178,7 @@ export function App() {
             <span className="text-[11px] font-medium text-steel">AI 团队窗体</span>
           </div>
 
-          {/* Team List — Soft Pill Active Highlight */}
+          {/* Team List — Paper White Active Pill on Soft-Cloud Rail */}
           <nav className="flex-1 overflow-y-auto px-3 py-0.5 space-y-0.5">
             {teams.map((t) => {
               const active = t.id === activeTeamId;
@@ -189,8 +189,8 @@ export function App() {
                   className={cn(
                     "group flex w-full items-center gap-1 rounded-full pr-1.5 transition-colors duration-150",
                     active
-                      ? "bg-surface-pill text-ink font-medium"
-                      : "text-charcoal hover:bg-soft-cloud/85 hover:text-ink"
+                      ? "bg-canvas text-ink font-medium shadow-lift"
+                      : "text-charcoal hover:bg-canvas/60 hover:text-ink"
                   )}
                 >
                   <button
@@ -201,7 +201,7 @@ export function App() {
                     <Users className={cn("h-3.5 w-3.5 shrink-0", active ? "text-ink" : "text-steel")} />
                     <span className="truncate">{t.name}</span>
                     {teamDetached && (
-                      <span className="ml-auto shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-medium text-brand">
+                      <span className="ml-auto shrink-0 rounded-full border border-hairline bg-soft-cloud px-2 py-0.5 text-[10px] font-medium text-ink">
                         独立中
                       </span>
                     )}
@@ -212,8 +212,8 @@ export function App() {
                     title={teamDetached ? "聚焦独立窗体" : "在独立窗体中打开"}
                     aria-label={teamDetached ? `聚焦 ${t.name} 独立窗体` : `在独立窗体中打开 ${t.name}`}
                     className={cn(
-                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-all hover:bg-card hover:text-ink cursor-pointer",
-                      teamDetached ? "opacity-100 text-brand" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                      "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-all hover:bg-soft-cloud hover:text-ink cursor-pointer",
+                      teamDetached ? "opacity-100 text-ink" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                     )}
                   >
                     <ExternalLink className="h-3 w-3" />
@@ -226,7 +226,7 @@ export function App() {
           {/* Compact Telemetry & Workspace Profile Footer */}
           <div className="mt-auto px-3 pb-3 pt-2 space-y-2.5">
             {metrics && (
-              <div className="rounded-[12px] border border-hairline bg-surface-chat/70 px-3 py-2 text-[11px]">
+              <div className="rounded-[6px] border border-hairline bg-canvas px-3 py-2 text-[11px]">
                 <div className="flex items-center justify-between py-1 text-steel">
                   <span>累计唤醒</span>
                   <span className="font-mono font-medium text-ink tabular-nums">{metrics.totalRuns} 次</span>
@@ -249,10 +249,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="group flex w-full items-center justify-between gap-2.5 rounded-full px-2 py-1.5 text-left transition-colors hover:bg-soft-cloud cursor-pointer"
+              className="group flex w-full items-center justify-between gap-2.5 rounded-full px-2 py-1.5 text-left transition-colors hover:bg-canvas/75 cursor-pointer"
             >
               <div className="flex min-w-0 items-center gap-2.5">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand text-[12px] font-semibold text-brand-foreground">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-[12px] font-semibold text-primary-foreground">
                   N
                 </span>
                 <div className="min-w-0">
@@ -280,7 +280,7 @@ export function App() {
           <div className="flex min-w-0 items-center gap-2.5">
             {isDetached && (
               <>
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand text-brand-foreground">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
                   <NexoLogo variant="mono" className="h-3 w-3" />
                 </span>
                 <span className="shrink-0 text-[13px] font-semibold tracking-[-0.02em] text-ink">nexo</span>
@@ -321,7 +321,7 @@ export function App() {
             {pendingApprovals.length > 0 && (
               <Button
                 size="sm"
-                variant="brand"
+                variant="default"
                 className="h-7 px-3 text-xs"
                 onClick={() => setInspectorTab("approvals")}
               >
@@ -354,7 +354,7 @@ export function App() {
               className={cn(
                 "flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer",
                 inspectorOpen
-                  ? "bg-brand-soft text-brand"
+                  ? "bg-primary text-primary-foreground"
                   : "text-graphite hover:bg-soft-cloud hover:text-ink"
               )}
               title="展开/收起详情抽屉"

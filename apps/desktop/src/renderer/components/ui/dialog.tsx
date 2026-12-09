@@ -3,7 +3,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/* Elevated studio modal: 18px radius, crisp 1px border, diffused shadow, quiet close icon */
+/* OpenAI monochrome modal: 12px radius, 1px hairline border, soft-cloud icon-circle close */
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
@@ -15,17 +15,17 @@ export function DialogContent({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/25 dark:bg-black/65 backdrop-blur-[3px]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/25 dark:bg-black/65 backdrop-blur-[2px]" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 rounded-[18px] border border-hairline bg-popover text-popover-foreground p-6 shadow-modal focus:outline-none max-h-[85vh] overflow-y-auto",
+          "fixed left-1/2 top-1/2 z-50 w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-hairline bg-popover text-popover-foreground p-6 shadow-modal focus:outline-none max-h-[85vh] overflow-y-auto",
           className
         )}
         {...props}
       >
         {children}
         <DialogPrimitive.Close
-          className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full text-steel transition-colors duration-150 hover:bg-soft-cloud hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
+          className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-full bg-soft-cloud text-ink transition-colors duration-150 hover:bg-surface-pill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
           aria-label="关闭"
         >
           <X className="h-4 w-4" />
@@ -45,7 +45,7 @@ export function DialogTitle({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>) {
   return (
     <DialogPrimitive.Title
-      className={cn("text-[18px] font-semibold leading-[1.3] tracking-[-0.015em] text-ink", className)}
+      className={cn("text-[18px] font-medium leading-[1.32] tracking-[-0.01em] text-ink", className)}
       {...props}
     />
   );

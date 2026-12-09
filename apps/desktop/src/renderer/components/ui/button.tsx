@@ -4,29 +4,26 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full text-[13px] font-medium leading-none transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-45 cursor-pointer",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full text-[13px] font-medium leading-none transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-1 disabled:pointer-events-none cursor-pointer",
   {
     variants: {
       variant: {
-        // Primary charcoal-ink pill CTA
+        // OpenAI button-primary: pure black ink pill (#000000), disabled shifts to ash (#707070)
         default:
-          "bg-primary text-primary-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)] hover:opacity-90 active:opacity-80",
-        // Signature emerald brand CTA
-        brand:
-          "bg-brand text-brand-foreground shadow-[0_1px_2px_rgba(30,158,114,0.2)] hover:opacity-92 active:opacity-82",
-        // Soft-coral destructive pill for critical reject/delete confirmations
+          "bg-primary text-primary-foreground hover:opacity-85 active:opacity-75 disabled:bg-ash disabled:text-primary-foreground",
+        // OpenAI destructive pill (warm ember) for critical reject/delete confirmations
         destructive:
-          "bg-destructive text-destructive-foreground hover:opacity-90 active:opacity-80",
-        // Quiet studio neutral pill
+          "bg-destructive text-destructive-foreground hover:opacity-90 active:opacity-80 disabled:opacity-45",
+        // OpenAI button-secondary: single soft-cloud utility pill (#f1f1f1)
         secondary:
-          "bg-soft-cloud text-ink hover:bg-surface-pill",
-        // Crisp elevated white pill with whisper-thin hairline border
+          "bg-soft-cloud text-ink hover:bg-surface-pill disabled:opacity-45",
+        // OpenAI button-outline: paper white pill with 1px hairline border (#e5e7eb)
         outline:
-          "border border-hairline bg-card text-ink shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:bg-soft-cloud",
-        // Minimal macOS-style ghost button
+          "border border-hairline bg-canvas text-ink hover:bg-soft-cloud disabled:opacity-45",
+        // Quiet monochrome ghost control
         ghost:
-          "bg-transparent text-graphite hover:bg-soft-cloud hover:text-ink",
-        link: "rounded-none bg-transparent px-0 text-brand underline-offset-4 hover:underline",
+          "bg-transparent text-graphite hover:bg-soft-cloud hover:text-ink disabled:opacity-45",
+        link: "rounded-none bg-transparent px-0 text-ink underline decoration-steel underline-offset-4 hover:decoration-ink disabled:opacity-45",
       },
       size: {
         default: "h-9 px-4.5 py-2 text-[13px]",

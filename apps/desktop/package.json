@@ -8,10 +8,22 @@
     "predev": "install-electron",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "package:app": "pnpm run build && install-electron && electron-builder --mac --dir",
     "prepreview": "install-electron",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src"
+  },
+  "build": {
+    "appId": "com.nexo.desktop",
+    "productName": "Nexo",
+    "electronDist": "node_modules/electron/dist",
+    "asar": false,
+    "files": ["out/**/*", "resources/icon.png"],
+    "mac": {
+      "icon": "resources/icon.icns",
+      "identity": "-"
+    }
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
@@ -51,6 +63,7 @@
     "@types/react-dom": "^19.1.5",
     "@vitejs/plugin-react": "^4.5.2",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "tailwindcss": "^4.1.8",
     "vite": "^6.3.5"

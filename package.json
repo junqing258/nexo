@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "pnpm --filter @nexo/desktop dev",
     "build": "pnpm -r build",
+    "package:app": "pnpm --filter @nexo/desktop package:app",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:live": "NEXO_LIVE_TEST=1 vitest run apps/desktop/src/engine/__tests__/live-smoke.test.ts",

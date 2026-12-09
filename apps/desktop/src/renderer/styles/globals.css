@@ -3,8 +3,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  /* Crisp macOS-native sans & monospace typography */
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+  /* OpenAI Sans public substitute stack: OpenAI Sans -> Söhne -> Inter (ss01) -> PingFang SC */
+  --font-sans: "OpenAI Sans", "Söhne", "Inter", "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
 
   /* Core semantic surfaces & ink */
@@ -28,26 +28,29 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* Named design tokens (Studio Light / Obsidian Dark) */
-  --color-canvas: var(--nexo-canvas);
-  --color-soft-cloud: var(--nexo-soft-cloud);
-  --color-hairline: var(--nexo-hairline);
-  --color-ink: var(--nexo-ink);
-  --color-charcoal: var(--nexo-charcoal);
-  --color-graphite: var(--nexo-graphite);
-  --color-steel: var(--nexo-steel);
-  --color-ash: var(--nexo-ash);
-  --color-mute: var(--nexo-mute);
-  --color-focus-ring: var(--nexo-focus-ring);
+  /* OpenAI DESIGN.md named tokens */
+  --color-canvas: var(--oai-canvas);
+  --color-soft-cloud: var(--oai-soft-cloud);
+  --color-hairline: var(--oai-hairline);
+  --color-ink: var(--oai-ink);
+  --color-charcoal: var(--oai-charcoal);
+  --color-graphite: var(--oai-graphite);
+  --color-steel: var(--oai-steel);
+  --color-ash: var(--oai-ash);
+  --color-mute: var(--oai-mute);
+  --color-focus-ring: var(--oai-focus-ring);
 
-  /* Signature studio brand & semantic accents */
-  --color-brand: var(--nexo-brand);
-  --color-brand-soft: var(--nexo-brand-soft);
-  --color-brand-foreground: var(--nexo-brand-foreground);
-  --color-danger-soft: var(--nexo-danger-soft);
-  --color-danger-border: var(--nexo-danger-border);
-  --color-warning-soft: var(--nexo-warning-soft);
-  --color-accent-ember: var(--nexo-amber);
+  /* Semantic guardrail / alert surfaces */
+  --color-danger-soft: var(--oai-danger-soft);
+  --color-danger-border: var(--oai-danger-border);
+  --color-warning-soft: var(--oai-warning-soft);
+
+  /* Imagery accents (strictly for in-content gradient mesh artwork, never chrome) */
+  --color-accent-marigold: #ffea8f;
+  --color-accent-honey: #ffe15b;
+  --color-accent-coral: #ff9365;
+  --color-accent-ember: #c93b00;
+  --color-accent-plum: #8a3a6f;
 
   /* Workbench layout surfaces */
   --color-surface-titlebar: var(--surface-titlebar);
@@ -59,132 +62,124 @@
   --color-surface-code: var(--surface-code);
   --color-surface-pill: var(--surface-pill);
 
-  /* Soft organic corner radius scale */
-  --radius-xs: 6px;
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
-  --radius-xl: 24px;
+  /* OpenAI Border Radius Scale: 6px paper cards, 9999px pill controls */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 24px;
+  --radius-xl: 40px;
 
-  /* Diffused tactile elevation shadows */
-  --shadow-lift: var(--nexo-shadow-lift);
-  --shadow-composer: var(--nexo-shadow-composer);
-  --shadow-modal: var(--nexo-shadow-modal);
+  /* Elevation — flat chrome + single barely-perceptible lift */
+  --shadow-lift: var(--oai-shadow-lift);
+  --shadow-composer: var(--oai-shadow-composer);
+  --shadow-modal: var(--oai-shadow-modal);
 }
 
-/* Light theme — Airy Studio Alabaster Canvas + Pure White Sidebar & Floating Cards + Restrained Emerald Accent */
+/* Light theme — OpenAI DESIGN.md canonical paper white + pure ink + single soft-cloud */
 :root {
   color-scheme: light dark;
 
-  --nexo-canvas: #ffffff;
-  --nexo-soft-cloud: #f3f3f4;
-  --nexo-hairline: #eaeaea;
-  --nexo-ink: #18181b;
-  --nexo-charcoal: #2e2e33;
-  --nexo-graphite: #5c5c64;
-  --nexo-steel: #86868e;
-  --nexo-ash: #a1a1aa;
-  --nexo-mute: #9e9ea6;
-  --nexo-focus-ring: rgba(30, 158, 114, 0.35);
+  --oai-canvas: #ffffff;
+  --oai-soft-cloud: #f1f1f1;
+  --oai-hairline: #e5e7eb;
+  --oai-ink: #000000;
+  --oai-charcoal: #333333;
+  --oai-graphite: #47484f;
+  --oai-steel: #767881;
+  --oai-ash: #707070;
+  --oai-mute: #7e7e7e;
+  --oai-focus-ring: #3b82f6;
 
-  --nexo-brand: #1e9e72;
-  --nexo-brand-soft: rgba(30, 158, 114, 0.1);
-  --nexo-brand-foreground: #ffffff;
-  --nexo-danger-soft: #fdeeec;
-  --nexo-danger-border: #f7d5d1;
-  --nexo-warning-soft: #fef7eb;
-  --nexo-amber: #c97a16;
+  --oai-danger-soft: rgba(201, 59, 0, 0.07);
+  --oai-danger-border: rgba(201, 59, 0, 0.24);
+  --oai-warning-soft: rgba(255, 225, 91, 0.28);
 
-  --background: #fafafa;
-  --foreground: #18181b;
+  --background: #ffffff;
+  --foreground: #000000;
   --card: #ffffff;
-  --card-foreground: #18181b;
+  --card-foreground: #000000;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #18181b;
+  --popover-foreground: #000000;
+  --primary: #000000;
   --primary-foreground: #ffffff;
-  --secondary: #f3f3f4;
-  --secondary-foreground: #18181b;
-  --muted: #f3f3f4;
-  --muted-foreground: #86868e;
-  --accent: #ebebed;
-  --accent-foreground: #18181b;
-  --destructive: #cb443b;
+  --secondary: #f1f1f1;
+  --secondary-foreground: #000000;
+  --muted: #f1f1f1;
+  --muted-foreground: #767881;
+  --accent: #f1f1f1;
+  --accent-foreground: #000000;
+  --destructive: #c93b00;
   --destructive-foreground: #ffffff;
-  --border: #eaeaea;
-  --input: #e6e6e8;
-  --ring: rgba(30, 158, 114, 0.35);
+  --border: #e5e7eb;
+  --input: #e5e7eb;
+  --ring: #3b82f6;
 
-  /* Sidebar is crisp pure white; workspace canvas is whisper-soft alabaster so floating white cards lift naturally */
-  --surface-titlebar: #fafafa;
-  --surface-sidebar: #ffffff;
-  --surface-chat: #fafafa;
+  /* Near-monochrome two-surface workbench: paper white canvas + soft-cloud sidebar/utility */
+  --surface-titlebar: #ffffff;
+  --surface-sidebar: #f1f1f1;
+  --surface-chat: #ffffff;
   --surface-panel: #ffffff;
-  --surface-bubble: #f2f2f3;
+  --surface-bubble: #f1f1f1;
   --surface-input: #ffffff;
-  --surface-code: #f6f6f7;
-  --surface-pill: #ebebec;
+  --surface-code: #f1f1f1;
+  --surface-pill: #e5e7eb;
 
-  --nexo-shadow-lift: 0px 2px 8px rgba(0, 0, 0, 0.04), 0px 1px 2px rgba(0, 0, 0, 0.03);
-  --nexo-shadow-composer: 0px 6px 24px rgba(0, 0, 0, 0.055), 0px 1px 3px rgba(0, 0, 0, 0.03);
-  --nexo-shadow-modal: 0px 12px 36px rgba(0, 0, 0, 0.09), 0px 2px 6px rgba(0, 0, 0, 0.04);
+  --oai-shadow-lift: 0px 4px 6px rgba(0, 0, 0, 0.02), 0px 0px 2px rgba(0, 0, 0, 0.05);
+  --oai-shadow-composer: 0px 4px 6px rgba(0, 0, 0, 0.02), 0px 0px 2px rgba(0, 0, 0, 0.05);
+  --oai-shadow-modal: 0px 12px 32px rgba(0, 0, 0, 0.08), 0px 0px 1px rgba(0, 0, 0, 0.12);
 }
 
-/* Dark theme — Companion Studio Charcoal + Elevated Graphite Cards + Luminous Jade Accent */
+/* Dark theme — OpenAI companion obsidian monochrome */
 :root.dark {
   color-scheme: dark;
 
-  --nexo-canvas: #1c1c1f;
-  --nexo-soft-cloud: #242428;
-  --nexo-hairline: #2a2a2f;
-  --nexo-ink: #f4f4f6;
-  --nexo-charcoal: #d6d6dc;
-  --nexo-graphite: #a4a4ae;
-  --nexo-steel: #82828d;
-  --nexo-ash: #63636e;
-  --nexo-mute: #72727c;
-  --nexo-focus-ring: rgba(46, 196, 146, 0.42);
+  --oai-canvas: #0d0d0d;
+  --oai-soft-cloud: #1e1e1e;
+  --oai-hairline: #2a2a2a;
+  --oai-ink: #ffffff;
+  --oai-charcoal: #e3e3e3;
+  --oai-graphite: #b4b4b4;
+  --oai-steel: #9b9b9b;
+  --oai-ash: #6e6e6e;
+  --oai-mute: #8e8e8e;
+  --oai-focus-ring: #3b82f6;
 
-  --nexo-brand: #2ec492;
-  --nexo-brand-soft: rgba(46, 196, 146, 0.14);
-  --nexo-brand-foreground: #091d16;
-  --nexo-danger-soft: rgba(235, 92, 82, 0.14);
-  --nexo-danger-border: rgba(235, 92, 82, 0.28);
-  --nexo-warning-soft: rgba(245, 166, 35, 0.14);
-  --nexo-amber: #f0a43b;
+  --oai-danger-soft: rgba(224, 82, 38, 0.14);
+  --oai-danger-border: rgba(224, 82, 38, 0.34);
+  --oai-warning-soft: rgba(255, 225, 91, 0.14);
 
-  --background: #121214;
-  --foreground: #f4f4f6;
-  --card: #1a1a1d;
-  --card-foreground: #f4f4f6;
-  --popover: #1e1e22;
-  --popover-foreground: #f4f4f6;
-  --primary: #f4f4f6;
-  --primary-foreground: #121214;
-  --secondary: #242428;
-  --secondary-foreground: #f4f4f6;
-  --muted: #242428;
-  --muted-foreground: #82828d;
-  --accent: #2c2c32;
-  --accent-foreground: #f4f4f6;
-  --destructive: #eb5c52;
+  --background: #0d0d0d;
+  --foreground: #ffffff;
+  --card: #0d0d0d;
+  --card-foreground: #ffffff;
+  --popover: #171717;
+  --popover-foreground: #ffffff;
+  --primary: #ffffff;
+  --primary-foreground: #000000;
+  --secondary: #1e1e1e;
+  --secondary-foreground: #ffffff;
+  --muted: #1e1e1e;
+  --muted-foreground: #9b9b9b;
+  --accent: #262626;
+  --accent-foreground: #ffffff;
+  --destructive: #e05226;
   --destructive-foreground: #ffffff;
-  --border: #2a2a2f;
-  --input: #2f2f36;
-  --ring: rgba(46, 196, 146, 0.42);
+  --border: #2a2a2a;
+  --input: #2a2a2a;
+  --ring: #3b82f6;
 
-  --surface-titlebar: #121214;
-  --surface-sidebar: #161619;
-  --surface-chat: #121214;
-  --surface-panel: #161619;
-  --surface-bubble: #212125;
-  --surface-input: #1b1b1f;
-  --surface-code: #18181b;
-  --surface-pill: #27272c;
+  --surface-titlebar: #0d0d0d;
+  --surface-sidebar: #141414;
+  --surface-chat: #0d0d0d;
+  --surface-panel: #0d0d0d;
+  --surface-bubble: #1e1e1e;
+  --surface-input: #171717;
+  --surface-code: #171717;
+  --surface-pill: #2a2a2a;
 
-  --nexo-shadow-lift: 0px 4px 12px rgba(0, 0, 0, 0.28), 0px 1px 2px rgba(0, 0, 0, 0.35);
-  --nexo-shadow-composer: 0px 10px 30px rgba(0, 0, 0, 0.38), 0px 1px 3px rgba(0, 0, 0, 0.4);
-  --nexo-shadow-modal: 0px 18px 46px rgba(0, 0, 0, 0.56), 0px 0px 1px rgba(255, 255, 255, 0.08);
+  --oai-shadow-lift: 0px 4px 6px rgba(0, 0, 0, 0.24), 0px 0px 2px rgba(0, 0, 0, 0.36);
+  --oai-shadow-composer: 0px 6px 18px rgba(0, 0, 0, 0.32), 0px 0px 2px rgba(0, 0, 0, 0.42);
+  --oai-shadow-modal: 0px 16px 40px rgba(0, 0, 0, 0.56), 0px 0px 1px rgba(255, 255, 255, 0.1);
 }
 
 :root.light {
@@ -202,64 +197,50 @@ body,
   margin: 0;
   overflow: hidden;
   font-family: var(--font-sans);
-  font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "calt" 1, "liga" 1;
+  font-feature-settings: "ss01" 1, "calt" 1, "liga" 1;
   -webkit-font-smoothing: antialiased;
   background-color: var(--background);
   color: var(--foreground);
 }
 
-/* Harmonized botanical & mineral studio accents for Agent identities */
-.studio-avatar-jade {
-  background: linear-gradient(135deg, #27b182 0%, #1a8e66 100%);
+/* OpenAI DESIGN.md imagery gradient meshes (strictly for in-content role artwork & avatars, never chrome) */
+.oai-mesh-sunrise {
+  background:
+    radial-gradient(85% 90% at 18% 20%, #ffea8f 0%, transparent 62%),
+    radial-gradient(80% 85% at 84% 24%, #ffe15b 0%, transparent 58%),
+    radial-gradient(95% 95% at 72% 84%, #ff9365 0%, transparent 66%),
+    linear-gradient(135deg, #ffea8f 0%, #ff9365 52%, #c93b00 100%);
 }
 
-.studio-avatar-teal {
-  background: linear-gradient(135deg, #259aa8 0%, #197785 100%);
+.oai-mesh-dusk {
+  background:
+    radial-gradient(80% 90% at 18% 22%, #ff9365 0%, transparent 60%),
+    radial-gradient(95% 95% at 82% 80%, #8a3a6f 0%, transparent 68%),
+    radial-gradient(75% 85% at 85% 15%, #ffea8f 0%, transparent 55%),
+    linear-gradient(135deg, #ff9365 0%, #c93b00 45%, #8a3a6f 100%);
 }
 
-.studio-avatar-sage {
-  background: linear-gradient(135deg, #4b9f78 0%, #347d5b 100%);
+.oai-mesh-amber {
+  background:
+    radial-gradient(90% 85% at 22% 85%, #ffe15b 0%, transparent 65%),
+    radial-gradient(85% 90% at 82% 20%, #c93b00 0%, transparent 65%),
+    radial-gradient(80% 80% at 50% 45%, #ff9365 0%, transparent 65%),
+    linear-gradient(135deg, #ffea8f 0%, #ff9365 55%, #8a3a6f 100%);
 }
 
-.studio-avatar-slate {
-  background: linear-gradient(135deg, #526174 0%, #394452 100%);
+.oai-mesh-plum {
+  background:
+    radial-gradient(85% 90% at 16% 80%, #8a3a6f 0%, transparent 65%),
+    radial-gradient(80% 80% at 85% 18%, #ffea8f 0%, transparent 60%),
+    radial-gradient(85% 85% at 72% 78%, #ff9365 0%, transparent 62%),
+    linear-gradient(135deg, #8a3a6f 0%, #c93b00 50%, #ffe15b 100%);
 }
 
-.studio-avatar-indigo {
-  background: linear-gradient(135deg, #5c6bc0 0%, #4250a3 100%);
-}
-
-.studio-avatar-obsidian {
-  background: linear-gradient(135deg, #2b2b30 0%, #18181b 100%);
-}
-
-/* Soft tinted surfaces for empty-state role cards */
-.studio-tint-jade {
-  background: linear-gradient(145deg, rgba(30, 158, 114, 0.13) 0%, rgba(30, 158, 114, 0.04) 100%);
-}
-
-.studio-tint-teal {
-  background: linear-gradient(145deg, rgba(31, 143, 158, 0.13) 0%, rgba(31, 143, 158, 0.04) 100%);
-}
-
-.studio-tint-sage {
-  background: linear-gradient(145deg, rgba(64, 148, 108, 0.13) 0%, rgba(64, 148, 108, 0.04) 100%);
-}
-
-.studio-tint-slate {
-  background: linear-gradient(145deg, rgba(82, 97, 116, 0.12) 0%, rgba(82, 97, 116, 0.04) 100%);
-}
-
-.studio-tint-indigo {
-  background: linear-gradient(145deg, rgba(92, 107, 192, 0.12) 0%, rgba(92, 107, 192, 0.04) 100%);
-}
-
-.studio-tint-obsidian {
-  background: linear-gradient(145deg, rgba(24, 24, 27, 0.09) 0%, rgba(24, 24, 27, 0.03) 100%);
-}
-
-:root.dark .studio-tint-obsidian {
-  background: linear-gradient(145deg, rgba(244, 244, 246, 0.1) 0%, rgba(244, 244, 246, 0.03) 100%);
+.oai-mesh-obsidian {
+  background:
+    radial-gradient(80% 80% at 85% 18%, #8a3a6f 0%, transparent 65%),
+    radial-gradient(75% 85% at 18% 85%, #c93b00 0%, transparent 68%),
+    linear-gradient(135deg, #1a1a1a 0%, #333333 55%, #000000 100%);
 }
 
 /* Quiet minimal scrollbars */
@@ -273,12 +254,12 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(134, 134, 142, 0.25);
+  background: var(--oai-hairline);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(134, 134, 142, 0.45);
+  background: var(--oai-mute);
 }
 
 .titlebar-drag {
@@ -289,7 +270,7 @@ body,
   -webkit-app-region: no-drag;
 }
 
-/* Markdown & syntax highlighting — harmonized with Studio Light & Dark tokens */
+/* Markdown & syntax highlighting — harmonized with OpenAI light & obsidian dark tokens */
 .nexo-markdown .nexo-code-block pre code {
   display: block;
   background: transparent;
@@ -316,12 +297,12 @@ body,
 
 .nexo-markdown .hljs {
   background: transparent;
-  color: var(--nexo-ink);
+  color: var(--oai-ink);
 }
 
 .nexo-markdown .hljs-comment,
 .nexo-markdown .hljs-quote {
-  color: #7c8590;
+  color: #6a737d;
   font-style: italic;
 }
 
@@ -329,14 +310,14 @@ body,
 .nexo-markdown .hljs-selector-tag,
 .nexo-markdown .hljs-subst,
 .nexo-markdown .hljs-template-tag {
-  color: #c23b3b;
+  color: #b42318;
   font-weight: 500;
 }
 
 .nexo-markdown .hljs-string,
 .nexo-markdown .hljs-doctag,
 .nexo-markdown .hljs-regexp {
-  color: #16805c;
+  color: #067647;
 }
 
 .nexo-markdown .hljs-number,
@@ -345,7 +326,7 @@ body,
 .nexo-markdown .hljs-template-variable,
 .nexo-markdown .hljs-attr,
 .nexo-markdown .hljs-attribute {
-  color: #1c64b0;
+  color: #175cd3;
 }
 
 .nexo-markdown .hljs-title,
@@ -353,7 +334,7 @@ body,
 .nexo-markdown .hljs-function .hljs-title,
 .nexo-markdown .hljs-title.function_,
 .nexo-markdown .hljs-title.class_ {
-  color: #6b47b8;
+  color: #6941c6;
 }
 
 .nexo-markdown .hljs-type,
@@ -361,17 +342,17 @@ body,
 .nexo-markdown .hljs-builtin-name,
 .nexo-markdown .hljs-symbol,
 .nexo-markdown .hljs-bullet {
-  color: #b45a0d;
+  color: #b54708;
 }
 
 .nexo-markdown .hljs-addition {
-  color: #16805c;
-  background-color: rgba(30, 158, 114, 0.12);
+  color: #067647;
+  background-color: rgba(6, 118, 71, 0.1);
 }
 
 .nexo-markdown .hljs-deletion {
-  color: #c23b3b;
-  background-color: rgba(203, 68, 59, 0.1);
+  color: #b42318;
+  background-color: rgba(180, 35, 24, 0.1);
 }
 
 :root.dark .nexo-markdown .hljs-comment,
@@ -389,7 +370,7 @@ body,
 :root.dark .nexo-markdown .hljs-string,
 :root.dark .nexo-markdown .hljs-doctag,
 :root.dark .nexo-markdown .hljs-regexp {
-  color: #5eead4;
+  color: #7ee787;
 }
 
 :root.dark .nexo-markdown .hljs-number,
@@ -418,11 +399,11 @@ body,
 }
 
 :root.dark .nexo-markdown .hljs-addition {
-  color: #6ee7b7;
-  background-color: rgba(46, 196, 146, 0.16);
+  color: #7ee787;
+  background-color: rgba(46, 160, 67, 0.18);
 }
 
 :root.dark .nexo-markdown .hljs-deletion {
   color: #ff7b72;
-  background-color: rgba(235, 92, 82, 0.18);
+  background-color: rgba(248, 81, 73, 0.18);
 }
