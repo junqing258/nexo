@@ -420,13 +420,25 @@ export class AgentManager extends EventEmitter {
     const resolvedProvider = this.ccSwitch?.resolveCredentials(agent.runtime, agent.providerId) ?? null;
     const manualApiKey = this.secrets.getApiKey(agent.runtime === "codex" ? "openai" : "anthropic");
 
+    // Never pass demo session IDs (demo-claude-* / demo-codex-*) to live SDKs, or vice versa
+    let effectiveSessionId = agent.sessionId;
+    if (effectiveSessionId) {
+      const isDemoSession = effectiveSessionId.startsWith("demo-");
+      if (this.runtimeMode === "live" && isDemoSession) {
+        effectiveSessionId = null;
+        this.db.updateAgentSession(agent.id, null);
+      } else if (this.runtimeMode === "demo" && !isDemoSession) {
+        effectiveSessionId = null;
+      }
+    }
+
     const execInput: RuntimeExecutionInput = {
       runId,
       teamId: team.id,
       agentId: agent.id,
       agentName: agent.name,
       agentRole: agent.role,
-      sessionId: agent.sessionId,
+      sessionId: effectiveSessionId,
       systemPrompt: agent.systemPrompt,
       prompt,
       model: agent.model ?? resolvedProvider?.model ?? null,

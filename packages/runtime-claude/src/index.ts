@@ -67,126 +67,160 @@ export class ClaudeRuntimeAdapter implements AgentRuntimeAdapter {
             }
           : undefined;
 
-      const stream = sdk.query({
-        prompt: input.prompt,
-        options: {
-          cwd: input.cwd,
-          systemPrompt: input.systemPrompt,
-          abortController: controller,
-          env,
-          ...(input.model ? { model: input.model } : {}),
-          ...(input.sessionId ? { resume: input.sessionId } : {}),
-          ...(input.accessMode === "read_only"
-            ? { allowedTools: readOnlyTools }
-            : !input.allowNativeSubagents
-              ? { disallowedTools: ["Agent", "Task"] }
-              : {}),
-          ...(readOnlySubagents ? { agents: readOnlySubagents } : {}),
-          mcpServers: {
-            nexo: {
-              type: "http",
-              url: `${input.mcpServerUrl}/mcp`,
-              headers: {
-                Authorization: `Bearer ${input.mcpAuthToken}`,
-              },
+      const pendingApprovals = this.pendingApprovals;
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const validResumeId =
+        input.sessionId && !input.sessionId.startsWith("demo-") && UUID_RE.test(input.sessionId)
+          ? input.sessionId
+          : undefined;
+
+      const buildOptions = (resumeId?: string) => ({
+        cwd: input.cwd,
+        systemPrompt: input.systemPrompt,
+        abortController: controller,
+        env,
+        ...(input.model ? { model: input.model } : {}),
+        ...(resumeId ? { resume: resumeId } : {}),
+        ...(input.accessMode === "read_only"
+          ? { allowedTools: readOnlyTools }
+          : !input.allowNativeSubagents
+            ? { disallowedTools: ["Agent", "Task"] }
+            : {}),
+        ...(readOnlySubagents ? { agents: readOnlySubagents } : {}),
+        mcpServers: {
+          nexo: {
+            type: "http",
+            url: `${input.mcpServerUrl}/mcp`,
+            headers: {
+              Authorization: `Bearer ${input.mcpAuthToken}`,
             },
           },
-          canUseTool: async (toolName: string, toolInput: Record<string, unknown>) => {
-            const cmd = typeof toolInput.command === "string" ? toolInput.command : "";
-            const isDangerous =
-              toolName === "Bash" && DANGEROUS_BASH_PATTERNS.some((pattern) => pattern.test(cmd));
-            if (!isDangerous) {
-              return { behavior: "allow", updatedInput: toolInput };
-            }
-
-            const approvalId = crypto.randomUUID();
-            pendingQueue.push({
-              type: "approval_required",
-              approvalId,
-              actionType: "shell_exec",
-              title: `高危命令审批：${cmd.slice(0, 80)}`,
-              payload: { toolName, command: cmd },
-            });
-
-            const decision = await new Promise<{ approved: boolean; note?: string }>((resolve) => {
-              this.pendingApprovals.set(`${input.runId}:${approvalId}`, { resolve });
-              controller.signal.addEventListener(
-                "abort",
-                () => resolve({ approved: false, note: "Execution cancelled" }),
-                { once: true }
-              );
-            });
-
-            if (decision.approved) {
-              return { behavior: "allow", updatedInput: toolInput };
-            }
-            return {
-              behavior: "deny",
-              message: decision.note || "Human operator rejected this high-risk command.",
-            };
-          },
         },
+        ...(input.accessMode === "read_write"
+          ? {
+              canUseTool: async (toolName: string, toolInput: Record<string, unknown>) => {
+                const cmd = typeof toolInput.command === "string" ? toolInput.command : "";
+                const isDangerous =
+                  toolName === "Bash" && DANGEROUS_BASH_PATTERNS.some((pattern) => pattern.test(cmd));
+                if (!isDangerous) {
+                  return { behavior: "allow", updatedInput: toolInput };
+                }
+
+                const approvalId = crypto.randomUUID();
+                pendingQueue.push({
+                  type: "approval_required",
+                  approvalId,
+                  actionType: "shell_exec",
+                  title: `高危命令审批：${cmd.slice(0, 80)}`,
+                  payload: { toolName, command: cmd },
+                });
+
+                const decision = await new Promise<{ approved: boolean; note?: string }>((resolve) => {
+                  pendingApprovals.set(`${input.runId}:${approvalId}`, { resolve });
+                  controller.signal.addEventListener(
+                    "abort",
+                    () => resolve({ approved: false, note: "Execution cancelled" }),
+                    { once: true }
+                  );
+                });
+
+                if (decision.approved) {
+                  return { behavior: "allow", updatedInput: toolInput };
+                }
+                return {
+                  behavior: "deny",
+                  message: decision.note || "Human operator rejected this high-risk command.",
+                };
+              },
+            }
+          : {}),
       });
 
-      let resolvedSessionId = input.sessionId ?? "";
-      let finalText = "";
+      const runQueryOnce = async function* (resumeId?: string): AsyncIterable<RuntimeEvent> {
+        const stream = sdk.query({
+          prompt: input.prompt,
+          options: buildOptions(resumeId),
+        });
 
-      for await (const msg of stream) {
-        while (pendingQueue.length > 0) {
-          yield pendingQueue.shift()!;
-        }
+        let resolvedSessionId = resumeId ?? "";
+        let emittedSessionReady = false;
+        let finalText = "";
 
-        const msgType = String(msg.type ?? "");
-        if (msgType === "system" && typeof msg.session_id === "string") {
-          resolvedSessionId = msg.session_id;
-          yield { type: "session_ready", sessionId: resolvedSessionId };
-        } else if (msgType === "assistant") {
-          const messageObj = (msg.message ?? {}) as Record<string, unknown>;
-          const content = Array.isArray(messageObj.content)
-            ? (messageObj.content as Array<Record<string, unknown>>)
-            : [];
-          for (const block of content) {
-            if (block.type === "text" && typeof block.text === "string") {
-              finalText += block.text;
-              yield { type: "text_delta", text: block.text };
-            } else if (block.type === "thinking" && typeof block.thinking === "string") {
-              yield { type: "thinking_delta", text: block.thinking };
-            } else if (block.type === "tool_use") {
-              const rawName = String(block.name ?? "tool");
-              const isSubagent = rawName === "Agent" || rawName === "Task";
-              const blockInput = (block.input ?? {}) as Record<string, unknown>;
-              yield {
-                type: "tool_call_start",
-                callId: String(block.id ?? ""),
-                toolName: isSubagent ? `[subagent] ${String(blockInput.subagent_type ?? rawName)}` : rawName,
-                argsSummary: isSubagent
-                  ? String(blockInput.description ?? blockInput.prompt ?? "").slice(0, 180)
-                  : JSON.stringify(blockInput).slice(0, 180),
-              };
+        for await (const msg of stream) {
+          while (pendingQueue.length > 0) {
+            yield pendingQueue.shift()!;
+          }
+
+          const msgType = String(msg.type ?? "");
+          if (msgType === "system" && typeof msg.session_id === "string") {
+            resolvedSessionId = msg.session_id;
+            if (!emittedSessionReady) {
+              emittedSessionReady = true;
+              yield { type: "session_ready", sessionId: resolvedSessionId };
+            }
+          } else if (msgType === "assistant") {
+            const messageObj = (msg.message ?? {}) as Record<string, unknown>;
+            const content = Array.isArray(messageObj.content)
+              ? (messageObj.content as Array<Record<string, unknown>>)
+              : [];
+            for (const block of content) {
+              if (block.type === "text" && typeof block.text === "string") {
+                finalText += block.text;
+                yield { type: "text_delta", text: block.text };
+              } else if (block.type === "thinking" && typeof block.thinking === "string") {
+                yield { type: "thinking_delta", text: block.thinking };
+              } else if (block.type === "tool_use") {
+                const rawName = String(block.name ?? "tool");
+                const isSubagent = rawName === "Agent" || rawName === "Task";
+                const blockInput = (block.input ?? {}) as Record<string, unknown>;
+                yield {
+                  type: "tool_call_start",
+                  callId: String(block.id ?? ""),
+                  toolName: isSubagent ? `[subagent] ${String(blockInput.subagent_type ?? rawName)}` : rawName,
+                  argsSummary: isSubagent
+                    ? String(blockInput.description ?? blockInput.prompt ?? "").slice(0, 180)
+                    : JSON.stringify(blockInput).slice(0, 180),
+                };
+              }
+            }
+          } else if (msgType === "result") {
+            const usage = (msg.usage ?? {}) as Record<string, unknown>;
+            yield {
+              type: "usage_report",
+              inputTokens: Number(usage.input_tokens ?? 0),
+              outputTokens: Number(usage.output_tokens ?? 0),
+              costUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : undefined,
+            };
+            if (typeof msg.result === "string" && msg.result.length > 0) {
+              finalText = msg.result;
+            }
+            if (typeof msg.session_id === "string") {
+              resolvedSessionId = msg.session_id;
             }
           }
-        } else if (msgType === "result") {
-          const usage = (msg.usage ?? {}) as Record<string, unknown>;
-          yield {
-            type: "usage_report",
-            inputTokens: Number(usage.input_tokens ?? 0),
-            outputTokens: Number(usage.output_tokens ?? 0),
-            costUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : undefined,
-          };
-          if (typeof msg.result === "string" && msg.result.length > 0) {
-            finalText = msg.result;
-          }
-          if (typeof msg.session_id === "string") {
-            resolvedSessionId = msg.session_id;
-          }
+        }
+
+        yield {
+          type: "completed",
+          finalText: finalText || "(Claude completed without text output)",
+          sessionId: resolvedSessionId,
+        };
+      };
+
+      try {
+        for await (const ev of runQueryOnce(validResumeId)) {
+          yield ev;
+        }
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+        const isStaleResume =
+          Boolean(validResumeId) && /--resume|session|not found|no conversation/i.test(msg);
+        if (!isStaleResume) throw firstErr;
+        // Stale or deleted local session: fall back cleanly to a fresh session
+        for await (const ev of runQueryOnce(undefined)) {
+          yield ev;
         }
       }
-
-      yield {
-        type: "completed",
-        finalText: finalText || "(Claude completed without text output)",
-        sessionId: resolvedSessionId,
-      };
     } catch (err) {
       yield {
         type: "failed",

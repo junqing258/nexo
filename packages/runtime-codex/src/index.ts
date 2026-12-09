@@ -53,7 +53,6 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
           mcp_servers: {
             nexo: {
               url: `${input.mcpServerUrl}/mcp`,
-              bearer_token_env_var: undefined,
               http_headers: {
                 Authorization: `Bearer ${input.mcpAuthToken}`,
               },
@@ -66,17 +65,21 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
         workingDirectory: input.cwd,
         skipGitRepoCheck: true,
         sandboxMode: input.accessMode === "read_only" ? "read-only" : "workspace-write",
+        approvalPolicy: "never",
         ...(input.model ? { model: input.model } : {}),
       };
 
-      const thread = input.sessionId
-        ? codex.resumeThread(input.sessionId, threadOptions)
+      const validResumeId =
+        input.sessionId && !input.sessionId.startsWith("demo-") ? input.sessionId : null;
+
+      const thread = validResumeId
+        ? codex.resumeThread(validResumeId, threadOptions)
         : codex.startThread(threadOptions);
 
       const fullPrompt = `${input.systemPrompt}\n\n---\n\n${input.prompt}`;
       const { events } = await thread.runStreamed(fullPrompt, { signal: controller.signal });
 
-      let resolvedSessionId = input.sessionId ?? thread.id ?? "";
+      let resolvedSessionId = validResumeId ?? thread.id ?? "";
       let finalText = "";
       let inputTokens = 0;
       let outputTokens = 0;

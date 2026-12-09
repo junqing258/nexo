@@ -30,7 +30,7 @@ import { AgentManager } from "../engine/agent-manager.js";
 import { NotificationDispatcher } from "./notifications.js";
 import { SecretStore } from "./secrets.js";
 
-const DATA_DIR = path.join(os.homedir(), ".nexo");
+const DATA_DIR = process.env.NEXO_DATA_DIR || path.join(os.homedir(), ".nexo");
 const DB_PATH = path.join(DATA_DIR, "nexo.db");
 const SECRETS_PATH = path.join(DATA_DIR, "secrets.enc.json");
 const WORKSPACES_DIR = path.join(DATA_DIR, "workspaces");
@@ -224,6 +224,11 @@ async function bootstrap(): Promise<void> {
   ccSwitch = new CcSwitchProviderReader();
   gitManager = new GitWorktreeManager(WORKSPACES_DIR);
 
+  const forcedMode =
+    process.env.NEXO_RUNTIME_MODE === "demo" || process.env.NEXO_RUNTIME_MODE === "live"
+      ? process.env.NEXO_RUNTIME_MODE
+      : null;
+
   const hasLiveCreds =
     Boolean(secrets.getApiKey("openai") && secrets.getApiKey("anthropic")) ||
     Boolean(
@@ -235,7 +240,7 @@ async function bootstrap(): Promise<void> {
     git: gitManager,
     secrets,
     ccSwitch,
-    runtimeMode: hasLiveCreds ? "live" : "demo",
+    runtimeMode: forcedMode ?? (hasLiveCreds ? "live" : "demo"),
   });
 
   notifier = new NotificationDispatcher(db, secrets, {

@@ -289,6 +289,18 @@ export class NexoMcpServer {
         return;
       }
 
+      if (method.startsWith("notifications/") || (id === null && method === "initialized")) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+
+      if (method === "ping") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id, result: {} }));
+        return;
+      }
+
       if (method === "tools/list") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ jsonrpc: "2.0", id, result: { tools: TOOL_DEFINITIONS } }));

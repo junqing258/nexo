@@ -62,6 +62,11 @@ describe("Hybrid Routing & Agent Lifecycle", () => {
     expect(manager.resetAgentSession(dev.id).sessionId).toBeNull();
     expect(manager.updateAgent(pm.id, { allowNativeSubagents: true }).allowNativeSubagents).toBe(true);
 
+    // Switching an agent's runtime clears incompatible sessionId
+    db.updateAgentSession(dev.id, "codex-thread-xyz");
+    const switched = manager.updateAgent(dev.id, { runtime: "claude" });
+    expect(switched.sessionId).toBeNull();
+
     db.close();
   });
 

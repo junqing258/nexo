@@ -9,9 +9,12 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
+    "test:live": "NEXO_LIVE_TEST=1 vitest run apps/desktop/src/engine/__tests__/live-smoke.test.ts",
+    "test:e2e": "pnpm --filter @nexo/desktop build && playwright test",
     "test:watch": "vitest"
   },
   "devDependencies": {
+    "@playwright/test": "^1.52.0",
     "@types/node": "^22.10.0",
     "typescript": "^5.8.0",
     "vitest": "^3.2.4"

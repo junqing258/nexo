@@ -308,11 +308,13 @@ export class NexoDatabase {
         .run(agentId, now, current.teamId);
     }
 
+    const runtimeChanged = patch.runtime !== undefined && patch.runtime !== current.runtime;
+
     this.db
       .prepare(
         `UPDATE agents
          SET name = ?, role = ?, is_coordinator = ?, system_prompt = ?, runtime = ?, provider_id = ?, model = ?,
-             access_mode = ?, allow_native_subagents = ?, skills_json = ?, updated_at = ?
+             session_id = ?, access_mode = ?, allow_native_subagents = ?, skills_json = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -323,6 +325,7 @@ export class NexoDatabase {
         patch.runtime ?? current.runtime,
         patch.providerId !== undefined ? patch.providerId : current.providerId,
         patch.model !== undefined ? patch.model : current.model,
+        runtimeChanged ? null : current.sessionId,
         patch.accessMode ?? current.accessMode,
         patch.allowNativeSubagents !== undefined
           ? patch.allowNativeSubagents
