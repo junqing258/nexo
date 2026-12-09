@@ -282,3 +282,117 @@ describe("End-to-End Heterogeneous Multi-Agent Workflow", () => {
     }
   });
 });
+
+describe("Slash Commands Execution & Routing", () => {
+  it("executes built-in control commands locally without waking agents, and expands custom/skill commands", async () => {
+    const fs = await import("node:fs");
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "nexo-slash-repo-"));
+    const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), "nexo-slash-data-"));
+
+    fs.mkdirSync(path.join(tmpRepo, ".claude", "commands"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRepo, ".claude", "commands", "audit.md"),
+      "---\ndescription: 安全审计\nargument-hint: \"<target>\"\n---\n\n请对 $ARGUMENTS 进行全面安全审计。",
+      "utf8"
+    );
+
+    fs.mkdirSync(path.join(tmpData, "skills", "clean-code"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpData, "skills", "clean-code", "SKILL.md"),
+      "---\nname: clean-code\ndescription: 清理冗余代码\n---\n\n按步骤重构。",
+      "utf8"
+    );
+
+    const db = new NexoDatabase(":memory:");
+    const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-slash"));
+    const manager = new AgentManager({
+      db,
+      git,
+      dataDir: tmpData,
+      secrets: { getApiKey: () => undefined },
+      runtimeMode: "demo",
+    });
+    await manager.start();
+
+    try {
+      const snap = await manager.createTeam({
+        name: "Slash 测试团队",
+        repoPath: tmpRepo,
+        templateId: "software-dev-team",
+      });
+      const dev = snap.agents.find((a) => a.role === "developer")!;
+      const pm = snap.agents.find((a) => a.role === "pm")!;
+
+      // Discover list includes builtin, project custom command, and nexo skill
+      const listed = manager.listSlashCommands(snap.team.id);
+      expect(listed.some((c) => c.name === "help" && c.kind === "builtin")).toBe(true);
+      expect(listed.some((c) => c.name === "audit" && c.kind === "command")).toBe(true);
+      expect(listed.some((c) => c.name === "clean-code" && c.kind === "skill")).toBe(true);
+
+      // 1. Builtin /help runs locally (no tasks created)
+      const helpMsg = await manager.handleHumanMessage(snap.team.id, "/help");
+      expect(helpMsg.metadata.slashCommand?.name).toBe("help");
+      expect(db.listTasks(snap.team.id)).toHaveLength(0);
+      const msgsAfterHelp = db.listMessages(snap.team.id);
+      expect(msgsAfterHelp.at(-1)?.senderType).toBe("system");
+      expect(msgsAfterHelp.at(-1)?.content).toContain("/audit");
+      expect(msgsAfterHelp.at(-1)?.content).toContain("/clean-code");
+
+      // 2. Builtin /pause & /resume targeting @developer via both `@Agent /cmd` and `/cmd @Agent`
+      await manager.handleHumanMessage(snap.team.id, `@${dev.name} /pause`);
+      expect(db.getAgent(dev.id)?.status).toBe("paused");
+      await manager.handleHumanMessage(snap.team.id, `/resume @${dev.name}`);
+      expect(db.getAgent(dev.id)?.status).toBe("idle");
+
+      // 3. Builtin /reset defaults to coordinator and supports --all
+      db.updateAgentSession(pm.id, "sess-pm");
+      db.updateAgentSession(dev.id, "sess-dev");
+      await manager.handleHumanMessage(snap.team.id, "/reset");
+      expect(db.getAgent(pm.id)?.sessionId).toBeNull();
+      expect(db.getAgent(dev.id)?.sessionId).toBe("sess-dev");
+      await manager.handleHumanMessage(snap.team.id, "/reset --all");
+      expect(db.getAgent(dev.id)?.sessionId).toBeNull();
+
+      // 4. Builtin /status, /cost, /memory
+      await manager.handleHumanMessage(snap.team.id, "/status");
+      expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("团队状态");
+      await manager.handleHumanMessage(snap.team.id, "/cost");
+      expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("团队用量与费用");
+      db.writeMemory({
+        teamId: snap.team.id,
+        category: "coding_standard",
+        title: "禁止明文密钥",
+        content: "所有 API Key 必须通过 SecretStore 加密保存",
+        authorAgentId: null,
+      });
+      await manager.handleHumanMessage(snap.team.id, "/memory 密钥");
+      expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("禁止明文密钥");
+
+      // 5. Unknown slash command returns hint and does NOT create a task
+      await manager.handleHumanMessage(snap.team.id, "/nonexistent-cmd");
+      expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("未识别的命令");
+      expect(db.listTasks(snap.team.id)).toHaveLength(0);
+
+      // 6. Custom command `/audit @研发工程师 登录接口` expands prompt and routes directly to dev
+      await manager.handleHumanMessage(snap.team.id, `/audit @${dev.name} 登录接口`);
+      const tasksAfterAudit = db.listTasks(snap.team.id);
+      const auditTask = tasksAfterAudit.find((t) => t.title.startsWith("/audit"));
+      expect(auditTask).toBeDefined();
+      expect(auditTask?.assigneeAgentId).toBe(dev.id);
+      expect(auditTask?.description).toContain("请对 登录接口 进行全面安全审计。");
+
+      // 7. Skill command `@研发工程师 /clean-code 重构 util.ts` expands skill instruction and routes to dev
+      await manager.handleHumanMessage(snap.team.id, `@${dev.name} /clean-code 重构 util.ts`);
+      const skillTask = db.listTasks(snap.team.id).find((t) => t.title.startsWith("/clean-code"));
+      expect(skillTask).toBeDefined();
+      expect(skillTask?.assigneeAgentId).toBe(dev.id);
+      expect(skillTask?.description).toContain("SKILL.md");
+      expect(skillTask?.description).toContain("重构 util.ts");
+    } finally {
+      await manager.stop();
+      db.close();
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
+      fs.rmSync(tmpData, { recursive: true, force: true });
+    }
+  });
+});

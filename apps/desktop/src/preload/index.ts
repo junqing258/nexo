@@ -29,6 +29,9 @@ const api: NexoDesktopApi = {
     upsert: (input) => ipcRenderer.invoke("nexo:skills:upsert", input),
     delete: (skillId) => ipcRenderer.invoke("nexo:skills:delete", skillId),
   },
+  commands: {
+    list: (teamId) => ipcRenderer.invoke("nexo:commands:list", teamId),
+  },
   team: {
     list: () => ipcRenderer.invoke("nexo:team:list"),
     create: (input) => ipcRenderer.invoke("nexo:team:create", input),

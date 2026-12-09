@@ -16,6 +16,7 @@ import type {
   RunLogDetail,
   RuntimeKind,
   SkillDefinition,
+  SlashCommandDefinition,
   Task,
   Team,
   TeamBudgetPolicy,
@@ -175,6 +176,9 @@ export interface NexoDesktopApi {
     list(teamId?: string): Promise<SkillDefinition[]>;
     upsert(input: UpsertSkillInput): Promise<SkillDefinition>;
     delete(skillId: string): Promise<void>;
+  };
+  commands: {
+    list(teamId?: string): Promise<SlashCommandDefinition[]>;
   };
   team: {
     list(): Promise<Team[]>;

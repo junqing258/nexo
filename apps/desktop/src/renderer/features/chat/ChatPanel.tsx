@@ -20,13 +20,20 @@ import {
   Play,
   Plus,
   ShieldAlert,
+  Terminal,
   User,
   UserCog,
   Users,
   Wrench,
   X,
 } from "lucide-react";
-import { getAgentStatusLabel, type Agent, type Message, type MessageAttachment } from "@nexo/shared";
+import {
+  getAgentStatusLabel,
+  type Agent,
+  type Message,
+  type MessageAttachment,
+  type SlashCommandDefinition,
+} from "@nexo/shared";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +42,11 @@ import { Textarea } from "@/components/ui/input";
 import { AgentFormDialog } from "@/features/team/AgentFormDialog";
 import { TeamAgentsDialog } from "@/features/team/TeamAgentsDialog";
 import { formatIpcError, getAgentVisualIdentity, resolveAgentIcon } from "@/lib/agentTheme";
+import {
+  applySlashCommandCompletion,
+  extractActiveSlashQuery,
+  filterSlashCommands,
+} from "@/lib/slashAutocomplete";
 import { cn } from "@/lib/utils";
 import { useNexoStore } from "@/stores/useNexoStore";
 
@@ -116,9 +128,11 @@ export function ChatPanel() {
     messages,
     pendingApprovals,
     streamingByAgent,
+    slashCommands,
     bannerNotice,
     dismissBanner,
     sendHumanMessage,
+    refreshSlashCommands,
     decideApproval,
     openTeamWindow,
     dockTeamToMainWindow,
@@ -138,10 +152,16 @@ export function ChatPanel() {
   const [previewDraft, setPreviewDraft] = useState(false);
   const [rosterCollapsed, setRosterCollapsed] = useState(false);
   const [showMentionMenu, setShowMentionMenu] = useState(false);
+  const [slashButtonOpen, setSlashButtonOpen] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashCursorPos, setSlashCursorPos] = useState<number | undefined>(undefined);
+  const [activeSlashIndex, setActiveSlashIndex] = useState(0);
   const [teamAgentsOpen, setTeamAgentsOpen] = useState(false);
   const [agentFormOpen, setAgentFormOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const slashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const addAttachments = (incoming: MessageAttachment[]) => {
     if (incoming.length === 0) return;
@@ -246,9 +266,37 @@ export function ChatPanel() {
             ? "paused"
             : "idle";
 
+  const activeSlashQuery = extractActiveSlashQuery(draft, slashCursorPos ?? draft.length);
+  const filteredSlashCommands = filterSlashCommands(
+    slashCommands,
+    activeSlashQuery ? activeSlashQuery.query : ""
+  );
+  const showSlashMenu =
+    !previewDraft &&
+    !showMentionMenu &&
+    (slashButtonOpen || (Boolean(activeSlashQuery) && !slashDismissed));
+
+  useEffect(() => {
+    setActiveSlashIndex(0);
+  }, [activeSlashQuery?.query, showSlashMenu]);
+
+  useEffect(() => {
+    if (showSlashMenu && activeTeamId) {
+      void refreshSlashCommands(activeTeamId);
+    }
+  }, [showSlashMenu, activeTeamId, refreshSlashCommands]);
+
+  useEffect(() => {
+    if (showSlashMenu) {
+      slashItemRefs.current[activeSlashIndex]?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeSlashIndex, showSlashMenu]);
+
   useEffect(() => {
     setAttachments([]);
     setAttachError(null);
+    setSlashButtonOpen(false);
+    setSlashDismissed(false);
   }, [activeTeamId]);
 
   useEffect(() => {
@@ -278,13 +326,52 @@ export function ChatPanel() {
     setAttachError(null);
     setPreviewDraft(false);
     setShowMentionMenu(false);
+    setSlashButtonOpen(false);
+    setSlashDismissed(false);
+    setSlashCursorPos(0);
     await sendHumanMessage(text, { attachments: outgoingAttachments });
+  };
+
+  const handleSelectSlashCommand = (cmd: SlashCommandDefinition) => {
+    const { nextDraft, nextCursor } = applySlashCommandCompletion(draft, activeSlashQuery, cmd);
+    setDraft(nextDraft);
+    setSlashCursorPos(nextCursor);
+    setSlashButtonOpen(false);
+    setSlashDismissed(true);
+    setShowMentionMenu(false);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
+  const handleToggleSlashButton = () => {
+    const nextOpen = !slashButtonOpen;
+    setSlashButtonOpen(nextOpen);
+    setSlashDismissed(false);
+    if (nextOpen) {
+      setShowMentionMenu(false);
+      setPreviewDraft(false);
+      void refreshSlashCommands(team.id);
+    }
   };
 
   const handleInsertMention = (agentName: string) => {
     const cleaned = draft.endsWith("@") ? draft.slice(0, -1) : draft;
-    setDraft(`${cleaned}@${agentName} `);
+    const nextDraft = `${cleaned}@${agentName} `;
+    setDraft(nextDraft);
+    setSlashCursorPos(nextDraft.length);
     setShowMentionMenu(false);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextDraft.length, nextDraft.length);
+      }
+    });
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -782,6 +869,82 @@ export function ChatPanel() {
       {/* Signature Floating Composer Card (Unsloth Studio-inspired two-row floating surface) */}
       <div className="relative bg-gradient-to-t from-surface-chat via-surface-chat/95 to-transparent px-6 pb-5 pt-2">
         <div className="relative mx-auto max-w-3xl">
+          {showSlashMenu && (
+            <div
+              data-testid="slash-command-menu"
+              className="absolute bottom-full left-0 z-20 mb-2.5 w-full max-w-[460px] rounded-[16px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal"
+            >
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-steel">
+                <span className="font-medium text-ink">Slash Commands</span>
+                <span>↑↓ 选择 · Tab/Enter 补全 · Esc 关闭</span>
+              </div>
+              {filteredSlashCommands.length === 0 ? (
+                <div className="px-2.5 py-3 text-center text-xs text-steel">
+                  没有匹配的命令{activeSlashQuery?.query ? `（/${activeSlashQuery.query}）` : ""}
+                </div>
+              ) : (
+                <div className="max-h-64 overflow-y-auto space-y-0.5">
+                  {filteredSlashCommands.map((cmd, idx) => {
+                    const isActive = idx === activeSlashIndex;
+                    const kindLabel =
+                      cmd.kind === "builtin"
+                        ? "内置"
+                        : cmd.kind === "skill"
+                          ? "Skill"
+                          : cmd.source === "project"
+                            ? "项目"
+                            : cmd.source === "nexo"
+                              ? "Nexo"
+                              : "用户";
+                    return (
+                      <button
+                        key={`${cmd.kind}:${cmd.name}`}
+                        ref={(el) => {
+                          slashItemRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleSelectSlashCommand(cmd);
+                        }}
+                        onMouseEnter={() => setActiveSlashIndex(idx)}
+                        className={cn(
+                          "flex w-full flex-col gap-0.5 rounded-[10px] px-2.5 py-2 text-left transition-colors cursor-pointer",
+                          isActive ? "bg-brand-soft/80" : "hover:bg-soft-cloud"
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "font-mono text-xs font-semibold",
+                                isActive ? "text-brand" : "text-ink"
+                              )}
+                            >
+                              /{cmd.name}
+                            </span>
+                            {cmd.argumentHint && (
+                              <span className="truncate font-mono text-[11px] text-steel">
+                                {cmd.argumentHint}
+                              </span>
+                            )}
+                          </div>
+                          <Badge
+                            variant={cmd.kind === "builtin" ? "brand" : "secondary"}
+                            className="shrink-0 px-1.5 py-0 text-[10px]"
+                          >
+                            {kindLabel}
+                          </Badge>
+                        </div>
+                        <p className="truncate text-[11.5px] text-graphite">{cmd.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {showMentionMenu && (
             <div className="absolute bottom-full left-0 mb-2.5 w-72 rounded-[16px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal">
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-steel">直达指定 Agent</div>
@@ -858,14 +1021,27 @@ export function ChatPanel() {
               </div>
             ) : (
               <Textarea
+                ref={textareaRef}
                 value={draft}
                 rows={2}
                 className="min-h-[48px] border-0 bg-transparent px-1 py-1 text-[13.5px] leading-[1.55] shadow-none focus-visible:border-0 focus-visible:ring-0"
-                placeholder="输入需求目标（支持 Markdown 与文件拖拽/粘贴，未 @ 时交由默认协调者，输入 @ 直达任意 Agent）..."
+                placeholder="输入需求目标（支持 / 命令、@ 直达 Agent、Markdown 与文件拖拽/粘贴）..."
                 onChange={(e) => {
                   const val = e.target.value;
+                  const pos = e.target.selectionStart ?? val.length;
                   setDraft(val);
+                  setSlashCursorPos(pos);
+                  setSlashDismissed(false);
+                  setSlashButtonOpen(false);
                   setShowMentionMenu(val.endsWith("@"));
+                }}
+                onClick={(e) => {
+                  setSlashCursorPos(e.currentTarget.selectionStart ?? draft.length);
+                }}
+                onKeyUp={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+                    setSlashCursorPos(e.currentTarget.selectionStart ?? draft.length);
+                  }
                 }}
                 onPaste={(e) => {
                   if (e.clipboardData.files && e.clipboardData.files.length > 0) {
@@ -874,6 +1050,45 @@ export function ChatPanel() {
                   }
                 }}
                 onKeyDown={(e) => {
+                  if (showSlashMenu) {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setSlashButtonOpen(false);
+                      setSlashDismissed(true);
+                      return;
+                    }
+                    if (filteredSlashCommands.length > 0) {
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setActiveSlashIndex((prev) => (prev + 1) % filteredSlashCommands.length);
+                        return;
+                      }
+                      if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setActiveSlashIndex(
+                          (prev) => (prev - 1 + filteredSlashCommands.length) % filteredSlashCommands.length
+                        );
+                        return;
+                      }
+                      const chosen = filteredSlashCommands[activeSlashIndex];
+                      if (e.key === "Tab" && chosen) {
+                        e.preventDefault();
+                        handleSelectSlashCommand(chosen);
+                        return;
+                      }
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && chosen) {
+                        const isExactNoArgCommand =
+                          Boolean(activeSlashQuery) &&
+                          activeSlashQuery!.query.toLowerCase() === chosen.name.toLowerCase() &&
+                          !chosen.argumentHint;
+                        if (!isExactNoArgCommand) {
+                          e.preventDefault();
+                          handleSelectSlashCommand(chosen);
+                          return;
+                        }
+                      }
+                    }
+                  }
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     void handleSend();
@@ -897,7 +1112,10 @@ export function ChatPanel() {
 
                 <button
                   type="button"
-                  onClick={() => setShowMentionMenu((prev) => !prev)}
+                  onClick={() => {
+                    setShowMentionMenu((prev) => !prev);
+                    setSlashButtonOpen(false);
+                  }}
                   title="选择 @ 提及的 Agent"
                   className={cn(
                     "inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors cursor-pointer",
@@ -908,6 +1126,21 @@ export function ChatPanel() {
                 >
                   <AtSign className="h-3.5 w-3.5" />
                   <span>提及</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleSlashButton}
+                  title="选择 Slash Command（也可直接输入 /）"
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                    showSlashMenu
+                      ? "bg-brand-soft text-brand"
+                      : "text-graphite hover:bg-soft-cloud hover:text-ink"
+                  )}
+                >
+                  <Terminal className="h-3.5 w-3.5" />
+                  <span>命令</span>
                 </button>
 
                 <button
@@ -972,21 +1205,29 @@ export function ChatPanel() {
 function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
   if (message.senderType === "system") {
     return (
-      <div className="rounded-[12px] border border-hairline bg-card/70 px-4 py-2.5 text-xs text-graphite">
-        {message.content}
+      <div className="rounded-[12px] border border-hairline bg-card/70 px-4 py-3 text-xs text-graphite">
+        <MarkdownContent content={message.content} className="text-[12.5px] leading-[1.55]" />
       </div>
     );
   }
 
   if (message.senderType === "human") {
     const msgAttachments = message.metadata.attachments ?? [];
+    const slashMeta = message.metadata.slashCommand;
     return (
       <div className="flex items-start gap-3">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand text-brand-foreground shadow-[0_1px_2px_rgba(30,158,114,0.22)]">
           <User className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="text-[12.5px] font-semibold text-ink">用户</div>
+          <div className="flex items-center gap-2">
+            <span className="text-[12.5px] font-semibold text-ink">用户</span>
+            {slashMeta && (
+              <Badge variant="brand" className="font-mono text-[10px]">
+                /{slashMeta.name}
+              </Badge>
+            )}
+          </div>
           <div className="rounded-[16px] bg-surface-bubble px-4 py-2.5 text-[13.5px] leading-[1.6] tracking-[-0.005em] text-ink space-y-2.5">
             {message.content && <MarkdownContent content={message.content} variant="human" />}
             {msgAttachments.length > 0 && (

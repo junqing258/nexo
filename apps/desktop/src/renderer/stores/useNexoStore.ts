@@ -13,6 +13,7 @@ import type {
   NotificationChannel,
   NotificationLog,
   SkillDefinition,
+  SlashCommandDefinition,
   Task,
   Team,
   TeamMetricsSummary,
@@ -55,6 +56,7 @@ interface NexoStore {
   settingsStatus: SettingsStatus | null;
   ccSwitchStatus: CcSwitchStatus | null;
   skills: SkillDefinition[];
+  slashCommands: SlashCommandDefinition[];
   notificationChannels: NotificationChannel[];
   notificationLogs: NotificationLog[];
   bannerNotice: string | null;
@@ -66,6 +68,7 @@ interface NexoStore {
   refreshSettings: () => Promise<void>;
   refreshCcSwitch: () => Promise<void>;
   refreshSkills: (teamId?: string) => Promise<void>;
+  refreshSlashCommands: (teamId?: string) => Promise<void>;
   createAgent: (teamId: string, input: CreateAgentInput) => Promise<Agent>;
   updateAgent: (agentId: string, patch: UpdateAgentInput) => Promise<Agent>;
   deleteAgent: (agentId: string) => Promise<void>;
@@ -106,6 +109,7 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   settingsStatus: null,
   ccSwitchStatus: null,
   skills: [],
+  slashCommands: [],
   notificationChannels: [],
   notificationLogs: [],
   bannerNotice: null,
@@ -141,10 +145,11 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   },
 
   selectTeam: async (teamId) => {
-    const [snapshot, metrics, skills, executionRuns] = await Promise.all([
+    const [snapshot, metrics, skills, slashCommands, executionRuns] = await Promise.all([
       window.nexo.chat.getSnapshot(teamId),
       window.nexo.metrics.getSummary(teamId),
       window.nexo.skills?.list ? window.nexo.skills.list(teamId) : Promise.resolve([]),
+      window.nexo.commands?.list ? window.nexo.commands.list(teamId) : Promise.resolve([]),
       window.nexo.logs?.listRuns ? window.nexo.logs.listRuns(teamId, { limit: 50 }) : Promise.resolve([]),
     ]);
     set({
@@ -156,6 +161,7 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
       memories: snapshot.memories,
       metrics,
       skills,
+      slashCommands,
       executionRuns,
       streamingByAgent: {},
       selectedAgentId: snapshot.agents[0]?.id ?? null,
@@ -177,8 +183,19 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
 
   refreshSkills: async (teamId) => {
     const resolvedTeamId = teamId ?? get().activeTeamId ?? undefined;
-    const skills = window.nexo.skills?.list ? await window.nexo.skills.list(resolvedTeamId) : [];
-    set({ skills });
+    const [skills, slashCommands] = await Promise.all([
+      window.nexo.skills?.list ? window.nexo.skills.list(resolvedTeamId) : Promise.resolve([]),
+      window.nexo.commands?.list ? window.nexo.commands.list(resolvedTeamId) : Promise.resolve([]),
+    ]);
+    set({ skills, slashCommands });
+  },
+
+  refreshSlashCommands: async (teamId) => {
+    const resolvedTeamId = teamId ?? get().activeTeamId ?? undefined;
+    const slashCommands = window.nexo.commands?.list
+      ? await window.nexo.commands.list(resolvedTeamId)
+      : [];
+    set({ slashCommands });
   },
 
   createAgent: async (teamId, input) => {

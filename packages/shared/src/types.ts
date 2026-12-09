@@ -58,6 +58,22 @@ export interface SkillDefinition {
   body?: string;
 }
 
+export type SlashCommandKind = "builtin" | "command" | "skill";
+
+export type SlashCommandSource = "builtin" | "project" | "nexo" | "user";
+
+export interface SlashCommandDefinition {
+  name: string;
+  description: string;
+  kind: SlashCommandKind;
+  source: SlashCommandSource;
+  argumentHint?: string;
+  filePath?: string;
+  dirPath?: string;
+  skillId?: string;
+  body?: string;
+}
+
 export interface CcSwitchStatus {
   available: boolean;
   dbPath: string;
@@ -146,6 +162,11 @@ export interface MessageMetadata {
   approvalId?: string;
   guardrailType?: string;
   escalateOptions?: string[];
+  slashCommand?: {
+    name: string;
+    kind: SlashCommandKind;
+    args?: string;
+  };
 }
 
 export interface Message {

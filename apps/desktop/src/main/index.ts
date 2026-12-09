@@ -253,6 +253,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle("nexo:skills:list", (_e, teamId?: string) => agentManager.listSkills(teamId));
   ipcMain.handle("nexo:skills:upsert", (_e, input: UpsertSkillInput) => upsertNexoSkill(DATA_DIR, input));
   ipcMain.handle("nexo:skills:delete", (_e, skillId: string) => deleteNexoSkill(DATA_DIR, skillId));
+  ipcMain.handle("nexo:commands:list", (_e, teamId?: string) => agentManager.listSlashCommands(teamId));
 
   ipcMain.handle("nexo:settings:saveApiKey", (_e, provider: "openai" | "anthropic", apiKey: string) => {
     secrets.setSecret(`api_key:${provider}`, apiKey.trim());

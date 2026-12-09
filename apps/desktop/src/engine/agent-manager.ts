@@ -8,12 +8,17 @@ import {
   buildAttachmentsPromptSection,
   DemoRuntimeAdapter,
   discoverSkills,
+  discoverSlashCommands,
+  expandSlashCommandPrompt,
   extractAttachmentDirectories,
+  parseSlashCommandInvocation,
   resolveAgentSkills,
   RuntimeRegistry,
+  type ParsedSlashCommand,
   type RuntimeExecutionInput,
 } from "@nexo/runtime-core";
 import {
+  getAgentStatusLabel,
   TEAM_TEMPLATES,
   type Agent,
   type ApprovalRequest,
@@ -22,10 +27,12 @@ import {
   type EngineStreamEvent,
   type Message,
   type MessageAttachment,
+  type MessageMetadata,
   type MessageToolStep,
   type NexoNotificationEvent,
   type RuntimeKind,
   type SkillDefinition,
+  type SlashCommandDefinition,
   type Task,
   type Team,
   type TeamSnapshot,
@@ -131,6 +138,15 @@ export class AgentManager extends EventEmitter {
       repoPath,
       dataDir: this.dataDir,
       includeBody: true,
+    });
+  }
+
+  listSlashCommands(teamId?: string, opts?: { includeBody?: boolean }): SlashCommandDefinition[] {
+    const repoPath = teamId ? this.db.getTeam(teamId)?.repoPath : undefined;
+    return discoverSlashCommands({
+      repoPath,
+      dataDir: this.dataDir,
+      includeBody: opts?.includeBody ?? false,
     });
   }
 
@@ -309,15 +325,63 @@ export class AgentManager extends EventEmitter {
       (attachments.length > 0 ? `已附带 ${attachments.length} 个文件，请查看并处理。` : "");
 
     const mentioned = parseMentionedAgents(normalizedContent, agents);
+    const parsedSlash = parseSlashCommandInvocation(normalizedContent, agents);
+    const allCommands = parsedSlash ? this.listSlashCommands(teamId, { includeBody: true }) : [];
+    const matchedCommand = parsedSlash
+      ? allCommands.find((c) => c.name.toLowerCase() === parsedSlash.normalizedName)
+      : undefined;
+
+    const msgMetadata: MessageMetadata = {
+      ...(attachments.length > 0 ? { attachments } : {}),
+      ...(parsedSlash && matchedCommand
+        ? {
+            slashCommand: {
+              name: matchedCommand.name,
+              kind: matchedCommand.kind,
+              ...(parsedSlash.cleanedArgs ? { args: parsedSlash.cleanedArgs } : {}),
+            },
+          }
+        : {}),
+    };
+
     const msg = this.db.appendMessage({
       teamId,
       clientMsgId: opts?.clientMsgId ?? null,
       senderType: "human",
       content: normalizedContent,
       mentions: mentioned.map((a) => a.id),
-      metadata: attachments.length > 0 ? { attachments } : undefined,
+      metadata: Object.keys(msgMetadata).length > 0 ? msgMetadata : undefined,
     });
     this.emitStream({ type: "message.created", teamId, message: msg });
+
+    if (parsedSlash) {
+      if (!matchedCommand) {
+        const sysMsg = this.db.appendMessage({
+          teamId,
+          senderType: "system",
+          content: `未识别的命令 \`/${parsedSlash.commandName}\`。输入 \`/help\` 查看所有可用 Slash Command。`,
+        });
+        this.emitStream({ type: "message.created", teamId, message: sysMsg });
+        return msg;
+      }
+
+      if (matchedCommand.kind === "builtin") {
+        const feedback = await this.executeBuiltinSlashCommand(
+          team,
+          agents,
+          mentioned,
+          parsedSlash,
+          allCommands
+        );
+        const sysMsg = this.db.appendMessage({
+          teamId,
+          senderType: "system",
+          content: feedback,
+        });
+        this.emitStream({ type: "message.created", teamId, message: sysMsg });
+        return msg;
+      }
+    }
 
     if (opts?.interruptAgentId) {
       await this.cancelAgent(opts.interruptAgentId);
@@ -336,10 +400,18 @@ export class AgentManager extends EventEmitter {
       return msg;
     }
 
+    const expandedCommand =
+      parsedSlash && matchedCommand
+        ? expandSlashCommandPrompt(matchedCommand, parsedSlash.cleanedArgs)
+        : null;
+    const effectivePrompt = expandedCommand ? expandedCommand.prompt : normalizedContent;
+
     const attachmentNames = attachments.map((a) => a.name).join(", ");
     const taskTitle =
-      content.trim().slice(0, 64) ||
-      (attachments.length > 0 ? `附件处理：${attachmentNames}`.slice(0, 64) : "用户指令");
+      parsedSlash && matchedCommand
+        ? `/${matchedCommand.name}${parsedSlash.cleanedArgs ? ` ${parsedSlash.cleanedArgs}` : ""}`.slice(0, 64)
+        : content.trim().slice(0, 64) ||
+          (attachments.length > 0 ? `附件处理：${attachmentNames}`.slice(0, 64) : "用户指令");
 
     const rootRequestId = msg.id;
     for (const targetAgentId of routing.targetAgentIds) {
@@ -349,7 +421,7 @@ export class AgentManager extends EventEmitter {
         creatorType: "human",
         assigneeAgentId: targetAgentId,
         title: taskTitle,
-        description: normalizedContent,
+        description: effectivePrompt,
         hopCount: 0,
       });
       this.emitStream({ type: "task.updated", teamId, task });
@@ -363,15 +435,211 @@ export class AgentManager extends EventEmitter {
           messageId: msg.id,
           taskId: task.id,
           rootRequestId,
-          promptOverride: normalizedContent,
+          promptOverride: effectivePrompt,
           allowAssignTask: true,
           ...(attachments.length > 0 ? { attachments } : {}),
+          ...(expandedCommand && expandedCommand.extraDirectories.length > 0
+            ? { extraDirectories: expandedCommand.extraDirectories }
+            : {}),
+          ...(expandedCommand?.invokedSkillId
+            ? { invokedSkillId: expandedCommand.invokedSkillId }
+            : {}),
         },
       });
       this.kickAgentQueue(targetAgentId);
     }
 
     return msg;
+  }
+
+  private resolveBuiltinControlTargets(
+    team: Team,
+    agents: Agent[],
+    mentioned: Agent[],
+    parsed: ParsedSlashCommand,
+    fallback: "coordinator" | "paused" | "running"
+  ): { targets: Agent[]; error?: string } {
+    if (parsed.isAllFlag) {
+      return { targets: agents };
+    }
+    if (mentioned.length > 0) {
+      return { targets: mentioned };
+    }
+    if (fallback === "paused") {
+      const paused = agents.filter((a) => a.status === "paused");
+      return paused.length > 0
+        ? { targets: paused }
+        : { targets: [], error: "当前没有处于暂停状态的 Agent。" };
+    }
+    if (fallback === "running") {
+      const running = agents.filter((a) => this.activeRuns.has(a.id) || a.status === "running");
+      return running.length > 0
+        ? { targets: running }
+        : { targets: [], error: "当前没有正在执行的 Agent。" };
+    }
+    const coordinator =
+      agents.find((a) => a.id === team.coordinatorAgentId) ?? agents.find((a) => a.isCoordinator);
+    if (coordinator) {
+      return { targets: [coordinator] };
+    }
+    return {
+      targets: [],
+      error: `请指定目标 Agent（例如 \`/${parsed.commandName} @角色名\`）或使用 \`/${parsed.commandName} --all\`。`,
+    };
+  }
+
+  private async executeBuiltinSlashCommand(
+    team: Team,
+    agents: Agent[],
+    mentioned: Agent[],
+    parsed: ParsedSlashCommand,
+    allCommands: SlashCommandDefinition[]
+  ): Promise<string> {
+    switch (parsed.normalizedName) {
+      case "help": {
+        const builtins = allCommands.filter((c) => c.kind === "builtin");
+        const customs = allCommands.filter((c) => c.kind === "command");
+        const skills = allCommands.filter((c) => c.kind === "skill");
+
+        const lines: string[] = [
+          "### 可用 Slash Commands",
+          "支持 `/命令 @Agent 参数` 与 `@Agent /命令 参数` 两种写法（控制类命令在本地执行，不消耗模型 Token）。",
+          "",
+          "**内置控制命令**",
+          ...builtins.map(
+            (c) => `- \`/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ""}\` — ${c.description}`
+          ),
+        ];
+
+        if (customs.length > 0) {
+          lines.push(
+            "",
+            "**自定义 Prompt 命令**",
+            ...customs.map(
+              (c) =>
+                `- \`/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ""}\` (${c.source}) — ${c.description}`
+            )
+          );
+        }
+
+        if (skills.length > 0) {
+          lines.push(
+            "",
+            "**Skills 快捷命令**",
+            ...skills.map((c) => `- \`/${c.name}\` (${c.source}) — ${c.description}`)
+          );
+        }
+
+        return lines.join("\n");
+      }
+
+      case "status": {
+        const modeLabel =
+          team.coordinatorMode === "dedicated_chief"
+            ? "Chief 统筹"
+            : team.coordinatorMode === "role_lead"
+              ? "Lead 协调"
+              : "纯手动 @ 路由";
+        const lines: string[] = [
+          `### 团队状态 · ${team.name}`,
+          `- 运行模式：\`${this.runtimeMode}\` · 路由模式：${modeLabel}`,
+          "",
+          "| 成员 | 运行时 | 状态 | 排队 | 会话 |",
+          "| --- | --- | --- | --- | --- |",
+          ...agents.map((a) => {
+            const roleTag = a.isCoordinator ? " (协调者)" : "";
+            const runtimeLabel = a.runtime === "claude" ? "Claude Code" : "Codex";
+            const queueDepth = this.db.getQueueDepth(a.id);
+            const sessionText = a.sessionId ? `\`${a.sessionId.slice(0, 8)}...\`` : "新会话";
+            return `| ${a.name}${roleTag} | ${runtimeLabel} | ${getAgentStatusLabel(a)} | ${queueDepth} | ${sessionText} |`;
+          }),
+        ];
+        return lines.join("\n");
+      }
+
+      case "reset": {
+        const resolved = this.resolveBuiltinControlTargets(team, agents, mentioned, parsed, "coordinator");
+        if (resolved.error) return resolved.error;
+        for (const target of resolved.targets) {
+          this.resetAgentSession(target.id);
+        }
+        return `已重置以下 Agent 的会话上下文：${resolved.targets.map((a) => `**${a.name}**`).join("、")}。下次唤醒将开启全新会话。`;
+      }
+
+      case "pause": {
+        const resolved = this.resolveBuiltinControlTargets(team, agents, mentioned, parsed, "coordinator");
+        if (resolved.error) return resolved.error;
+        for (const target of resolved.targets) {
+          await this.pauseAgent(target.id);
+        }
+        return `已暂停以下 Agent：${resolved.targets.map((a) => `**${a.name}**`).join("、")}。使用 \`/resume\` 可恢复执行。`;
+      }
+
+      case "resume": {
+        const resolved = this.resolveBuiltinControlTargets(team, agents, mentioned, parsed, "paused");
+        if (resolved.error) return resolved.error;
+        for (const target of resolved.targets) {
+          await this.resumeAgent(target.id);
+        }
+        return `已恢复以下 Agent：${resolved.targets.map((a) => `**${a.name}**`).join("、")}。`;
+      }
+
+      case "cancel": {
+        const resolved = this.resolveBuiltinControlTargets(team, agents, mentioned, parsed, "running");
+        if (resolved.error) return resolved.error;
+        for (const target of resolved.targets) {
+          await this.cancelAgent(target.id);
+        }
+        return `已发送中止信号给：${resolved.targets.map((a) => `**${a.name}**`).join("、")}。`;
+      }
+
+      case "cost": {
+        const summary = this.db.getTeamMetricsSummary(team.id);
+        const spentToday = this.db.getTeamDailySpentUsd(team.id);
+        const budgetText =
+          team.budgetPolicy.dailyUsdLimit > 0
+            ? `$${spentToday.toFixed(4)} / $${team.budgetPolicy.dailyUsdLimit.toFixed(2)}`
+            : `$${spentToday.toFixed(4)}（无上限）`;
+
+        const lines: string[] = [
+          `### 团队用量与费用 · ${team.name}`,
+          `- 累计调用：**${summary.totalRuns}** 次 · Input：**${summary.totalInputTokens.toLocaleString()}** · Output：**${summary.totalOutputTokens.toLocaleString()}**`,
+          `- 累计费用：**$${summary.totalCostUsd.toFixed(4)}** · 今日消耗：${budgetText}`,
+        ];
+        if (summary.byAgent.length > 0) {
+          lines.push(
+            "",
+            "| 成员 | 调用次数 | Input Tokens | Output Tokens | 费用 (USD) |",
+            "| --- | --- | --- | --- | --- |",
+            ...summary.byAgent.map(
+              (row) =>
+                `| ${row.agentName} | ${row.runs} | ${row.inputTokens.toLocaleString()} | ${row.outputTokens.toLocaleString()} | $${row.costUsd.toFixed(4)} |`
+            )
+          );
+        }
+        return lines.join("\n");
+      }
+
+      case "memory": {
+        const query = parsed.cleanedArgs.trim();
+        const entries = query
+          ? this.db.searchMemories(team.id, query, { topK: 8 })
+          : this.db.listMemories(team.id).slice(0, 8);
+        if (entries.length === 0) {
+          return query
+            ? `未在团队共享记忆中找到与 \`${query}\` 匹配的条目。`
+            : "当前团队暂无共享记忆条目。";
+        }
+        const lines: string[] = [
+          query ? `### 共享记忆检索 · "${query}"（${entries.length} 条）` : `### 团队共享记忆（最近 ${entries.length} 条）`,
+          ...entries.map((m) => `- **[${m.category}] ${m.title}**：${m.content.slice(0, 160)}`),
+        ];
+        return lines.join("\n");
+      }
+
+      default:
+        return `暂不支持内置命令 \`/${parsed.commandName}\`。`;
+    }
   }
 
   async pauseAgent(agentId: string): Promise<Agent> {
@@ -396,7 +664,9 @@ export class AgentManager extends EventEmitter {
   }
 
   resetAgentSession(agentId: string): Agent {
-    return this.db.updateAgentSession(agentId, null);
+    const updated = this.db.updateAgentSession(agentId, null);
+    this.emitTeamAgentsSynced(updated.teamId);
+    return updated;
   }
 
   async decideApproval(approvalId: string, approved: boolean, note?: string): Promise<ApprovalRequest> {
@@ -540,12 +810,25 @@ export class AgentManager extends EventEmitter {
       repoPath: team.repoPath,
       dataDir: this.dataDir,
     });
-    const { matchedSkills, skillDirectories } = resolveAgentSkills(agent.skills, discoveredSkills);
+    const invokedSkillId =
+      typeof event.payload.invokedSkillId === "string" ? event.payload.invokedSkillId : null;
+    const effectiveAllowedSkills = invokedSkillId
+      ? Array.from(new Set([...agent.skills, invokedSkillId]))
+      : agent.skills;
+    const { matchedSkills, skillDirectories } = resolveAgentSkills(
+      effectiveAllowedSkills,
+      discoveredSkills
+    );
     const eventAttachments = Array.isArray(event.payload.attachments)
       ? (event.payload.attachments as MessageAttachment[])
       : [];
     const attachmentDirectories = extractAttachmentDirectories(eventAttachments);
-    const additionalDirectories = Array.from(new Set([...skillDirectories, ...attachmentDirectories]));
+    const extraDirectories = Array.isArray(event.payload.extraDirectories)
+      ? (event.payload.extraDirectories as string[]).filter((d) => typeof d === "string" && d.length > 0)
+      : [];
+    const additionalDirectories = Array.from(
+      new Set([...skillDirectories, ...attachmentDirectories, ...extraDirectories])
+    );
 
     const execInput: RuntimeExecutionInput = {
       runId,
@@ -566,7 +849,7 @@ export class AgentManager extends EventEmitter {
       baseUrl: resolvedProvider?.baseUrl,
       envOverrides: resolvedProvider?.env,
       codexConfig: resolvedProvider?.codexConfig,
-      allowedSkills: agent.skills,
+      allowedSkills: effectiveAllowedSkills,
       resolvedSkills: matchedSkills,
       attachments: eventAttachments,
       additionalDirectories,
