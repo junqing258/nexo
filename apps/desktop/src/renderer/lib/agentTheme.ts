@@ -16,9 +16,11 @@ import {
 import type { Agent } from "@nexo/shared";
 
 export interface AgentVisualIdentity {
-  /** OpenAI editorial gradient mesh class (strictly for in-content artwork) */
+  /** Refined botanical/mineral studio avatar gradient */
   meshClass: string;
-  /** Subtle warm artwork accent for tiny visual markers inside content */
+  /** Soft airy tinted background for role preview cards */
+  tintClass: string;
+  /** Subtle accent hex for visual markers */
   artworkHex: string;
   /** Concise editorial role caption */
   tag: string;
@@ -53,52 +55,60 @@ export function resolveAgentIcon(icon: string): LucideIcon {
 
 const ROLE_IDENTITY: Record<string, AgentVisualIdentity> = {
   pm: {
-    meshClass: "oai-mesh-sunrise",
-    artworkHex: "#ff9365",
+    meshClass: "studio-avatar-jade",
+    tintClass: "studio-tint-jade",
+    artworkHex: "#1e9e72",
     tag: "需求拆解与验收标准",
   },
   architect: {
-    meshClass: "oai-mesh-dusk",
-    artworkHex: "#8a3a6f",
+    meshClass: "studio-avatar-slate",
+    tintClass: "studio-tint-slate",
+    artworkHex: "#48586b",
     tag: "架构方案与 ADR 沉淀",
   },
   developer: {
-    meshClass: "oai-mesh-amber",
-    artworkHex: "#c93b00",
+    meshClass: "studio-avatar-teal",
+    tintClass: "studio-tint-teal",
+    artworkHex: "#1f8f9e",
     tag: "独立 Worktree 编码",
   },
   qa: {
-    meshClass: "oai-mesh-plum",
-    artworkHex: "#8a3a6f",
+    meshClass: "studio-avatar-sage",
+    tintClass: "studio-tint-sage",
+    artworkHex: "#3e8e68",
     tag: "边界测试与回归验证",
   },
   chief: {
-    meshClass: "oai-mesh-obsidian",
-    artworkHex: "#000000",
+    meshClass: "studio-avatar-obsidian",
+    tintClass: "studio-tint-obsidian",
+    artworkHex: "#18181b",
     tag: "全局统筹与里程碑",
   },
   reviewer: {
-    meshClass: "oai-mesh-dusk",
-    artworkHex: "#8a3a6f",
+    meshClass: "studio-avatar-indigo",
+    tintClass: "studio-tint-indigo",
+    artworkHex: "#5060b2",
     tag: "代码审查与质量把关",
   },
   frontend: {
-    meshClass: "oai-mesh-sunrise",
-    artworkHex: "#ff9365",
+    meshClass: "studio-avatar-jade",
+    tintClass: "studio-tint-jade",
+    artworkHex: "#1e9e72",
     tag: "界面交互与组件开发",
   },
   devops: {
-    meshClass: "oai-mesh-amber",
-    artworkHex: "#c93b00",
+    meshClass: "studio-avatar-teal",
+    tintClass: "studio-tint-teal",
+    artworkHex: "#1f8f9e",
     tag: "流水线构建与发布运维",
   },
 };
 
 const FALLBACK_PALETTE: AgentVisualIdentity[] = [
-  { meshClass: "oai-mesh-sunrise", artworkHex: "#ff9365", tag: "协作 Agent" },
-  { meshClass: "oai-mesh-dusk", artworkHex: "#8a3a6f", tag: "协作 Agent" },
-  { meshClass: "oai-mesh-amber", artworkHex: "#c93b00", tag: "协作 Agent" },
-  { meshClass: "oai-mesh-plum", artworkHex: "#8a3a6f", tag: "协作 Agent" },
+  { meshClass: "studio-avatar-jade", tintClass: "studio-tint-jade", artworkHex: "#1e9e72", tag: "协作 Agent" },
+  { meshClass: "studio-avatar-teal", tintClass: "studio-tint-teal", artworkHex: "#1f8f9e", tag: "协作 Agent" },
+  { meshClass: "studio-avatar-sage", tintClass: "studio-tint-sage", artworkHex: "#3e8e68", tag: "协作 Agent" },
+  { meshClass: "studio-avatar-slate", tintClass: "studio-tint-slate", artworkHex: "#48586b", tag: "协作 Agent" },
 ];
 
 export function getAgentVisualIdentity(agent: Pick<Agent, "role" | "accentColor">, index = 0): AgentVisualIdentity {

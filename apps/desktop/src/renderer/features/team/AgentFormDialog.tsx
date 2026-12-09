@@ -44,7 +44,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [avatarIcon, setAvatarIcon] = useState("bot");
-  const [accentColor, setAccentColor] = useState("#22c55e");
+  const [accentColor, setAccentColor] = useState("#1e9e72");
   const [runtime, setRuntime] = useState<RuntimeKind>("claude");
   const [providerId, setProviderId] = useState<string>("cc-switch:active");
   const [model, setModel] = useState("");
@@ -69,7 +69,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
       setName(agent.name);
       setRole(agent.role);
       setAvatarIcon(agent.avatarIcon || "bot");
-      setAccentColor(agent.accentColor || "#22c55e");
+      setAccentColor(agent.accentColor || "#1e9e72");
       setRuntime(agent.runtime);
       setProviderId(agent.providerId ?? "cc-switch:active");
       setModel(agent.model ?? "");
@@ -82,7 +82,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
       setName("");
       setRole("");
       setAvatarIcon("bot");
-      setAccentColor("#d97706");
+      setAccentColor("#1e9e72");
       setRuntime("claude");
       setProviderId("cc-switch:active");
       setModel("");
@@ -232,7 +232,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
           {errorMsg && (
-            <div className="flex items-center gap-2 rounded-[6px] border border-destructive/30 bg-soft-cloud px-3.5 py-2.5 text-xs text-destructive">
+            <div className="flex items-center gap-2 rounded-[12px] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-xs text-destructive">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               <span>{errorMsg}</span>
             </div>
@@ -248,7 +248,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
                     key={preset.role}
                     type="button"
                     onClick={() => applyPreset(preset)}
-                    className="rounded-full border border-hairline bg-soft-cloud px-3 py-1 text-xs font-medium text-charcoal transition-colors hover:border-ink/40 hover:text-ink cursor-pointer"
+                    className="rounded-full border border-hairline bg-card px-3 py-1 text-xs font-medium text-charcoal transition-colors hover:border-brand/50 hover:bg-brand-soft hover:text-brand cursor-pointer"
                   >
                     {preset.name}
                   </button>
@@ -299,8 +299,8 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
                     className={cn(
                       "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors cursor-pointer",
                       selected
-                        ? "border-ink bg-primary text-primary-foreground"
-                        : "border-hairline bg-canvas text-graphite hover:bg-soft-cloud hover:text-ink"
+                        ? "border-brand/40 bg-brand-soft text-brand font-medium"
+                        : "border-hairline bg-card text-graphite hover:bg-soft-cloud hover:text-ink"
                     )}
                   >
                     <IconComp className="h-3.5 w-3.5" />
@@ -375,7 +375,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
                 id="agent-form-provider"
                 value={providerId}
                 onChange={(e) => setProviderId(e.target.value)}
-                className="h-10 w-full rounded-full border border-hairline bg-surface-input px-3.5 text-xs text-ink transition-colors focus:outline-none focus:ring-2 focus:ring-focus-ring"
+                className="h-9.5 w-full rounded-[10px] border border-input bg-surface-input px-3 text-xs text-ink transition-all focus:border-brand/60 focus:outline-none focus:ring-2 focus:ring-focus-ring"
               >
                 <option value="cc-switch:active">跟随 CC Switch 当前启用</option>
                 {matchingProviders.map((p) => (
@@ -403,7 +403,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
 
           {/* Coordinator & Subagent Switches */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="flex items-center justify-between gap-2 rounded-[6px] bg-soft-cloud px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2 rounded-[12px] bg-soft-cloud/80 px-3 py-2.5">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-ink">设为默认协调者</div>
                 <div className="mt-0.5 text-[11px] leading-snug text-graphite">
@@ -413,7 +413,7 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
               <Switch checked={isCoordinator} onCheckedChange={setIsCoordinator} />
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-[6px] bg-soft-cloud px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2 rounded-[12px] bg-soft-cloud/80 px-3 py-2.5">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-ink">原生 Subagent</div>
                 <div className="mt-0.5 text-[11px] leading-snug text-graphite">
@@ -446,8 +446,8 @@ export function AgentFormDialog({ open, onOpenChange, teamId, agent }: AgentForm
                       className={cn(
                         "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
                         active
-                          ? "border-ink bg-primary text-primary-foreground"
-                          : "border-hairline bg-soft-cloud text-charcoal hover:border-ink/40 hover:text-ink"
+                          ? "border-brand/40 bg-brand-soft text-brand"
+                          : "border-hairline bg-card text-charcoal hover:border-brand/40 hover:text-ink"
                       )}
                     >
                       <span>{skill.name}</span>

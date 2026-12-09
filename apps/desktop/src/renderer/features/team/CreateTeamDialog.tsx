@@ -63,7 +63,7 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
                 onChange={(e) => setRepoPath(e.target.value)}
                 placeholder="/path/to/your/git-repo"
               />
-              <Button variant="secondary" size="sm" className="h-10 shrink-0 px-4" onClick={() => void handlePickRepo()}>
+              <Button variant="outline" size="sm" className="h-9.5 shrink-0 px-4" onClick={() => void handlePickRepo()}>
                 <FolderSearch className="h-3.5 w-3.5" />
                 选择目录
               </Button>
@@ -75,20 +75,20 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
             <div className="space-y-2.5">
               {TEAM_TEMPLATES.map((tpl, idx) => {
                 const selected = templateId === tpl.id;
-                const meshClass = idx === 0 ? "oai-mesh-sunrise" : "oai-mesh-dusk";
+                const meshClass = idx === 0 ? "studio-avatar-jade" : "studio-avatar-teal";
                 return (
                   <button
                     key={tpl.id}
                     type="button"
                     onClick={() => setTemplateId(tpl.id)}
                     className={cn(
-                      "flex w-full items-start gap-3.5 rounded-[6px] border p-3.5 text-left transition-colors duration-150 cursor-pointer",
+                      "flex w-full items-start gap-3.5 rounded-[14px] border p-3.5 text-left transition-all duration-150 cursor-pointer",
                       selected
-                        ? "border-ink bg-soft-cloud"
-                        : "border-hairline bg-canvas hover:bg-soft-cloud/60"
+                        ? "border-brand bg-brand-soft/45"
+                        : "border-hairline bg-card hover:bg-soft-cloud/60"
                     )}
                   >
-                    <span className={cn("mt-0.5 h-10 w-10 shrink-0 rounded-[6px]", meshClass)} />
+                    <span className={cn("mt-0.5 h-10 w-10 shrink-0 rounded-[10px] shadow-[0_1px_3px_rgba(0,0,0,0.1)]", meshClass)} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -98,7 +98,7 @@ export function CreateTeamDialog({ open, onOpenChange }: { open: boolean; onOpen
                           </Badge>
                         </div>
                         {selected && (
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand text-brand-foreground">
                             <Check className="h-3 w-3" />
                           </span>
                         )}

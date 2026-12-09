@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUp,
   ArrowUpRight,
+  AtSign,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -53,7 +54,7 @@ function readFileAsBase64(file: File): Promise<string> {
 }
 
 function AttachmentKindIcon({ kind }: { kind: MessageAttachment["kind"] }) {
-  if (kind === "image") return <ImageIcon className="h-3.5 w-3.5 shrink-0 text-graphite" />;
+  if (kind === "image") return <ImageIcon className="h-3.5 w-3.5 shrink-0 text-brand" />;
   if (kind === "text") return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-graphite" />;
   return <FileText className="h-3.5 w-3.5 shrink-0 text-graphite" />;
 }
@@ -62,16 +63,16 @@ function AgentRoleIcon({ agent, index = 0 }: { agent?: Agent; index?: number }) 
   const IconComp = resolveAgentIcon(agent?.avatarIcon ?? "bot");
   const identity = agent
     ? getAgentVisualIdentity(agent, index)
-    : { meshClass: "oai-mesh-obsidian", artworkHex: "#000000", tag: "" };
+    : { meshClass: "studio-avatar-obsidian", tintClass: "studio-tint-obsidian", artworkHex: "#18181b", tag: "" };
 
   return (
     <div
       className={cn(
-        "flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.08)]",
         identity.meshClass
       )}
     >
-      <IconComp className="h-4 w-4 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]" />
+      <IconComp className="h-4 w-4 text-white" />
     </div>
   );
 }
@@ -79,9 +80,9 @@ function AgentRoleIcon({ agent, index = 0 }: { agent?: Agent; index?: number }) 
 function StatusDot({ status }: { status: Agent["status"] }) {
   const dotClass =
     status === "idle"
-      ? "bg-emerald-600 dark:bg-emerald-400"
+      ? "bg-brand"
       : status === "running"
-        ? "bg-ink animate-pulse"
+        ? "bg-brand animate-pulse"
         : status === "waiting"
           ? "bg-accent-ember"
           : status === "paused"
@@ -93,9 +94,9 @@ function StatusDot({ status }: { status: Agent["status"] }) {
 function statusTextColor(status: Agent["status"]): string {
   switch (status) {
     case "idle":
-      return "text-graphite";
+      return "text-steel";
     case "running":
-      return "text-ink";
+      return "text-brand";
     case "waiting":
       return "text-accent-ember";
     case "paused":
@@ -316,26 +317,27 @@ export function ChatPanel() {
       onDrop={handleDrop}
     >
       {isDraggingFiles && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-canvas/85 backdrop-blur-[2px]">
-          <div className="rounded-[12px] border-2 border-dashed border-ink/40 bg-soft-cloud px-8 py-6 text-center space-y-1.5">
-            <Paperclip className="mx-auto h-5 w-5 text-ink" />
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-surface-chat/85 backdrop-blur-[3px]">
+          <div className="rounded-[20px] border-2 border-dashed border-brand/50 bg-card px-8 py-6 text-center shadow-modal space-y-1.5">
+            <Paperclip className="mx-auto h-5 w-5 text-brand" />
             <div className="text-sm font-medium text-ink">释放鼠标以添加文件附件</div>
             <div className="text-xs text-graphite">支持代码、文档、日志与图片文件</div>
           </div>
         </div>
       )}
-      {/* Editorial Team Header */}
-      <div className="flex items-center justify-between gap-4 border-b border-hairline bg-canvas px-6 py-4">
-        <div className="flex min-w-0 items-center gap-3.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] bg-soft-cloud text-ink">
+
+      {/* Clean Studio Team Subheader */}
+      <div className="flex items-center justify-between gap-4 border-b border-hairline/80 bg-surface-chat px-6 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-brand-soft text-brand">
             <Users className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-[16px] font-medium tracking-[-0.015em] text-ink">
+              <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-ink">
                 {team.name}
               </h1>
-              <Badge variant="secondary" className="text-[11px] text-graphite">
+              <Badge variant="brand" className="text-[10.5px]">
                 {team.coordinatorMode === "dedicated_chief"
                   ? "Chief 统筹"
                   : team.coordinatorMode === "role_lead"
@@ -343,49 +345,49 @@ export function ChatPanel() {
                     : "手动 @ 路由"}
               </Badge>
             </div>
-            <p className="mt-0.5 truncate text-xs text-steel">
+            <p className="mt-0.5 truncate text-[11.5px] text-steel">
               1 位人类 · {agents.length} 位 Agent · {team.repoPath}
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <Button
-            variant="secondary"
+            variant="outline"
             size="sm"
             onClick={() => setTeamAgentsOpen(true)}
             title="管理团队 Agent 成员（新增、编辑、删除）"
           >
-            <UserCog className="h-3.5 w-3.5" />
+            <UserCog className="h-3.5 w-3.5 text-graphite" />
             成员管理
           </Button>
           <Button
-            variant="secondary"
+            variant="outline"
             size="sm"
             onClick={() => void window.nexo.os.openExternal("vscode", team.repoPath)}
             title="在 VS Code 中打开仓库"
           >
-            <FolderGit2 className="h-3.5 w-3.5" />
+            <FolderGit2 className="h-3.5 w-3.5 text-graphite" />
             打开仓库
           </Button>
           {isDetachedWindow ? (
             <Button
-              variant="secondary"
+              variant="outline"
               size="sm"
               onClick={() => void dockTeamToMainWindow(team.id)}
               title="关闭此独立窗体并返回主窗口"
             >
-              <PanelLeft className="h-3.5 w-3.5" />
+              <PanelLeft className="h-3.5 w-3.5 text-graphite" />
               收回主窗体
             </Button>
           ) : (
             <Button
-              variant="secondary"
+              variant={isTeamDetached ? "secondary" : "outline"}
               size="sm"
               onClick={() => void openTeamWindow(team.id)}
               title={isTeamDetached ? "切换到已打开的独立窗体" : "在独立单团队窗体中打开"}
             >
-              <ExternalLink className="h-3.5 w-3.5" />
+              <ExternalLink className={cn("h-3.5 w-3.5", isTeamDetached ? "text-brand" : "text-graphite")} />
               {isTeamDetached ? "聚焦独立窗体" : "独立窗体"}
             </Button>
           )}
@@ -396,17 +398,17 @@ export function ChatPanel() {
       {!isDetachedWindow && isTeamDetached && (
         <div
           data-testid="detached-team-banner"
-          className="flex items-center justify-between gap-3 border-b border-hairline bg-soft-cloud/80 px-6 py-2 text-xs text-graphite"
+          className="flex items-center justify-between gap-3 border-b border-brand/15 bg-brand-soft/65 px-6 py-2 text-xs text-ink"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-ink" />
-            <span className="truncate text-ink">
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-brand" />
+            <span className="truncate font-medium text-ink">
               此团队已在独立窗体中打开，消息与 Agent 状态实时同步
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <Button
-              variant="secondary"
+              variant="outline"
               size="sm"
               className="h-6 px-2.5 text-xs"
               onClick={() => void openTeamWindow(team.id)}
@@ -425,23 +427,29 @@ export function ChatPanel() {
         </div>
       )}
 
-      {/* Monochrome Guardrail Notice Band */}
+      {/* Soft Blush-Rose Guardrail Notice Pill */}
       {bannerNotice && (
-        <div className="flex items-center justify-between border-b border-hairline bg-soft-cloud px-6 py-2.5 text-xs font-medium text-ink">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-accent-ember" />
-            <span>{bannerNotice}</span>
+        <div className="px-6 pt-3">
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-[14px] border border-danger-border bg-danger-soft px-4 py-2.5 text-xs font-medium text-destructive">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>{bannerNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={dismissBanner}
+              className="rounded-full bg-destructive/10 px-2.5 py-1 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/15 cursor-pointer"
+            >
+              关闭
+            </button>
           </div>
-          <Button variant="ghost" size="sm" className="h-6 px-2.5 text-xs" onClick={dismissBanner}>
-            关闭
-          </Button>
         </div>
       )}
 
-      {/* Message Timeline with Top-Right Floating Team Status Panel */}
+      {/* Message Timeline with Top-Right Floating Team Status Card */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {/* Top-Right Floating Live Agent Status Roster */}
-        <div className="pointer-events-none absolute right-4 top-3 z-20 flex justify-end">
+        {/* Top-Right Floating Live Agent Status Roster (Pure White Elevated Popover Card) */}
+        <div className="pointer-events-none absolute right-5 top-3.5 z-20 flex justify-end">
           {rosterCollapsed ? (
             <button
               type="button"
@@ -449,7 +457,7 @@ export function ChatPanel() {
               onClick={() => setRosterCollapsed(false)}
               aria-label="展开团队状态浮窗"
               title="展开团队状态浮窗"
-              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-hairline bg-canvas/92 px-3 py-1.5 text-xs text-ink shadow-lift backdrop-blur-md transition-colors hover:border-ink/30 cursor-pointer"
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-hairline bg-card/96 px-3.5 py-1.5 text-xs text-ink shadow-lift backdrop-blur-md transition-all hover:border-brand/40 cursor-pointer"
             >
               <span className="flex items-center gap-1">
                 {agents.length > 0 ? (
@@ -465,12 +473,12 @@ export function ChatPanel() {
           ) : (
             <div
               data-testid="team-status-floating-panel"
-              className="pointer-events-auto w-[264px] max-w-[calc(100%-2rem)] overflow-hidden rounded-[10px] border border-hairline bg-canvas/92 shadow-modal backdrop-blur-md"
+              className="pointer-events-auto w-[272px] max-w-[calc(100%-2rem)] overflow-hidden rounded-[16px] border border-hairline bg-card/96 shadow-modal backdrop-blur-md"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+              <div className="flex items-center justify-between gap-2 border-b border-hairline px-3.5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <StatusDot status={rosterDotStatus} />
-                  <span className="text-xs font-medium text-ink">团队状态</span>
+                  <span className="text-xs font-semibold text-ink">团队状态</span>
                   <span className="truncate text-[11px] text-steel">{rosterSummary}</span>
                 </div>
                 <button
@@ -499,15 +507,15 @@ export function ChatPanel() {
                           setInspectorTab("diff");
                         }}
                         className={cn(
-                          "group flex cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 transition-colors duration-150",
-                          isInspected ? "bg-soft-cloud" : "hover:bg-soft-cloud/75"
+                          "group flex cursor-pointer items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 transition-colors duration-150",
+                          isInspected ? "bg-surface-pill" : "hover:bg-soft-cloud"
                         )}
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <StatusDot status={agent.status} />
                           <span className="truncate text-xs font-medium text-ink">{agent.name}</span>
                           {agent.isCoordinator && (
-                            <Badge variant="code" className="px-1.5 py-0 text-[9px]">
+                            <Badge variant="brand" className="px-1.5 py-0 text-[9px]">
                               {agent.role === "chief" ? "Chief" : "Lead"}
                             </Badge>
                           )}
@@ -523,7 +531,7 @@ export function ChatPanel() {
                           <div className="hidden items-center gap-0.5 group-hover:flex">
                             <button
                               type="button"
-                              className="flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-card text-graphite transition-colors hover:bg-surface-pill hover:text-ink cursor-pointer"
                               title="编辑 Agent"
                               aria-label={`编辑 ${agent.name}`}
                               onClick={(e) => {
@@ -536,7 +544,7 @@ export function ChatPanel() {
                             {agent.status === "paused" ? (
                               <button
                                 type="button"
-                                className="flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
+                                className="flex h-5 w-5 items-center justify-center rounded-full bg-card text-graphite transition-colors hover:bg-surface-pill hover:text-ink cursor-pointer"
                                 title="恢复 Agent"
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -548,7 +556,7 @@ export function ChatPanel() {
                             ) : (
                               <button
                                 type="button"
-                                className="flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
+                                className="flex h-5 w-5 items-center justify-center rounded-full bg-card text-graphite transition-colors hover:bg-surface-pill hover:text-ink cursor-pointer"
                                 title="暂停 Agent"
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -572,204 +580,210 @@ export function ChatPanel() {
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-6">
-        <div className="mx-auto max-w-3xl space-y-6">
-          {/* OpenAI Editorial Empty State: Tight Display Type + 6px Story Cards with Gradient Mesh Artwork */}
-          {messages.length === 0 && streamingList.length === 0 && (
-            <div className="py-3 space-y-7">
-              <div className="mx-auto max-w-xl text-center space-y-3.5">
-                <p className="text-xs font-medium text-steel">
-                  Multi-Agent Collaborative Workspace
-                </p>
-                <h2 className="text-[30px] font-medium leading-[1.16] tracking-[-0.03em] text-ink">
-                  团队已就绪（全部候命 · 零推理消耗）
-                </h2>
-                <p className="text-[15px] leading-[1.6] tracking-[-0.01em] text-graphite">
-                  直接输入目标需求由默认协调者拆解，或使用{" "}
-                  <span className="inline-flex items-center rounded-[4px] bg-soft-cloud px-1.5 py-0.5 text-[13px] font-medium text-ink">
-                    @角色名
-                  </span>{" "}
-                  直达指定 Agent。
-                </p>
-                <div className="pt-2 flex items-center justify-center">
-                  <Button
-                    variant="default"
-                    size="lg"
-                    onClick={() => setDraft("开发一个支持多租户的 AI 客户管理系统。")}
-                  >
-                    填入示例需求：多租户 AI 客户管理系统
-                    <ArrowUpRight className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-
-              {/* OpenAI 6px Story Card Grid — Full-bleed Warm Editorial Mesh Art + Crisp Paper Typography */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-steel">团队角色 · 点击快速 @ 提及</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-steel">{agents.length} 位成员</span>
-                    <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openCreateAgent}>
-                      <Plus className="h-3 w-3" />
-                      新增 Agent
+        <div className="flex-1 overflow-y-auto px-6 pb-8 pt-6">
+          <div className="mx-auto max-w-3xl space-y-5">
+            {/* Airy Studio Empty State */}
+            {messages.length === 0 && streamingList.length === 0 && (
+              <div className="py-6 space-y-8">
+                <div className="mx-auto max-w-xl text-center space-y-3">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-card px-3 py-1 text-[11px] font-medium text-steel shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-brand" />
+                    Multi-Agent Collaborative Workspace
+                  </div>
+                  <h2 className="text-[28px] font-semibold leading-[1.2] tracking-[-0.025em] text-ink">
+                    团队已就绪（全部候命 · 零推理消耗）
+                  </h2>
+                  <p className="text-[14px] leading-[1.65] text-graphite">
+                    直接输入目标需求由默认协调者拆解，或使用{" "}
+                    <span className="inline-flex items-center rounded-[6px] bg-brand-soft px-1.5 py-0.5 text-[12.5px] font-medium text-brand">
+                      @角色名
+                    </span>{" "}
+                    直达指定 Agent。
+                  </p>
+                  <div className="pt-2 flex items-center justify-center">
+                    <Button
+                      variant="default"
+                      size="lg"
+                      onClick={() => setDraft("开发一个支持多租户的 AI 客户管理系统。")}
+                    >
+                      填入示例需求：多租户 AI 客户管理系统
+                      <ArrowUpRight className="h-4 w-4" />
                     </Button>
                   </div>
                 </div>
-                {agents.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                    {agents.map((agent, idx) => {
-                      const identity = getAgentVisualIdentity(agent, idx);
-                      const IconComp = resolveAgentIcon(agent.avatarIcon);
-                      return (
-                        <button
-                          key={agent.id}
-                          type="button"
-                          onClick={() => handleInsertMention(agent.name)}
-                          className="flex flex-col overflow-hidden rounded-[6px] border border-hairline bg-canvas text-left transition-colors duration-150 hover:border-ink/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
-                        >
-                          {/* Full-bleed gradient mesh artwork (only chromatic register in the shell) */}
-                          <div
-                            className={cn(
-                              "relative flex h-[88px] w-full items-start justify-between p-3.5",
-                              identity.meshClass
-                            )}
+
+                {/* Elevated White Studio Role Cards */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-steel">团队角色 · 点击快速 @ 提及</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-steel">{agents.length} 位成员</span>
+                      <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={openCreateAgent}>
+                        <Plus className="h-3 w-3 text-brand" />
+                        新增 Agent
+                      </Button>
+                    </div>
+                  </div>
+                  {agents.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+                      {agents.map((agent, idx) => {
+                        const identity = getAgentVisualIdentity(agent, idx);
+                        const IconComp = resolveAgentIcon(agent.avatarIcon);
+                        return (
+                          <button
+                            key={agent.id}
+                            type="button"
+                            onClick={() => handleInsertMention(agent.name)}
+                            className="group flex flex-col overflow-hidden rounded-[16px] border border-hairline bg-card text-left shadow-lift transition-all duration-150 hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-composer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring cursor-pointer"
                           >
-                            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-black/18 backdrop-blur-[2px]">
-                              <IconComp className="h-4 w-4 text-white" />
-                            </span>
-                            {agent.isCoordinator && (
-                              <span className="rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-[2px]">
-                                {agent.role === "chief" ? "Chief" : "Lead"}
+                            {/* Soft airy tinted header strip with crisp circular avatar */}
+                            <div
+                              className={cn(
+                                "relative flex h-[68px] w-full items-center justify-between px-3.5",
+                                identity.tintClass
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "flex h-9 w-9 items-center justify-center rounded-full shadow-[0_2px_6px_rgba(0,0,0,0.12)]",
+                                  identity.meshClass
+                                )}
+                              >
+                                <IconComp className="h-4 w-4 text-white" />
                               </span>
-                            )}
-                          </div>
-
-                          {/* Paper-clean editorial metadata underneath */}
-                          <div className="flex flex-1 flex-col justify-between p-3.5 space-y-1.5">
-                            <div className="text-[11px] font-medium leading-none text-steel">
-                              {agent.runtime === "claude" ? "Claude Code" : "Codex"}
+                              {agent.isCoordinator && (
+                                <span className="rounded-full bg-card/90 px-2 py-0.5 text-[10px] font-medium text-brand shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+                                  {agent.role === "chief" ? "Chief" : "Lead"}
+                                </span>
+                              )}
                             </div>
-                            <div className="text-[15px] font-medium leading-snug tracking-[-0.01em] text-ink">
-                              {agent.name}
-                            </div>
-                            <div className="text-xs leading-snug text-graphite">
-                              {identity.tag}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="rounded-[6px] border border-hairline bg-soft-cloud/60 px-4 py-8 text-center text-xs text-steel">
-                    当前团队尚未配置 Agent，请点击右上角「新增 Agent」或「成员管理」添加团队成员。
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
 
-          {messages.map((msg) => (
-            <MessageRow
-              key={msg.id}
-              message={msg}
-              agent={msg.senderAgentId ? agentsById.get(msg.senderAgentId) : undefined}
-            />
-          ))}
-
-          {/* Live Streaming Bubbles */}
-          {streamingList.map((stream) => {
-            const agent = agentsById.get(stream.agentId);
-            if (!agent) return null;
-            return (
-              <div key={stream.runId} className="flex items-start gap-3.5">
-                <AgentRoleIcon agent={agent} />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[13px] font-medium text-ink">{agent.name}</span>
-                    <span className="text-xs text-steel">
-                      {agent.runtime === "claude" ? "Claude Code" : "Codex"}
-                    </span>
-                    <Badge variant="secondary" className="text-[10px]">
-                      实时生成中…
-                    </Badge>
-                  </div>
-                  <div className="rounded-[6px] border border-ink/25 bg-canvas px-4 py-3.5 text-[15px] leading-[1.65] tracking-[-0.01em] text-charcoal">
-                    {stream.thinking && (
-                      <p className="mb-2.5 rounded-[4px] bg-soft-cloud px-3 py-2 text-xs text-steel whitespace-pre-wrap">
-                        {stream.thinking}
-                      </p>
-                    )}
-                    {stream.text ? (
-                      <MarkdownContent content={stream.text} streaming />
-                    ) : (
-                      <p className="text-steel">正在思考并调用工具…</p>
-                    )}
-                    {stream.toolSteps.length > 0 && (
-                      <div className="mt-3 space-y-1.5 border-t border-hairline pt-2.5">
-                        {stream.toolSteps.map((step) => (
-                          <div key={step.callId} className="flex items-center gap-2 text-xs text-steel">
-                            <Wrench className="h-3 w-3 shrink-0 text-graphite" />
-                            <span className="rounded-[4px] bg-soft-cloud px-1.5 py-0.5 text-[11px] font-medium text-ink">
-                              {step.toolName}
-                            </span>
-                            <span className="truncate">{step.argsSummary}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                            {/* Crisp metadata underneath */}
+                            <div className="flex flex-1 flex-col justify-between p-3.5 space-y-1.5">
+                              <div className="text-[11px] font-medium leading-none text-steel">
+                                {agent.runtime === "claude" ? "Claude Code" : "Codex"}
+                              </div>
+                              <div className="text-[14px] font-semibold leading-snug tracking-[-0.01em] text-ink group-hover:text-brand transition-colors">
+                                {agent.name}
+                              </div>
+                              <div className="text-[11.5px] leading-snug text-graphite">
+                                {identity.tag}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="rounded-[14px] border border-hairline bg-card px-4 py-8 text-center text-xs text-steel">
+                      当前团队尚未配置 Agent，请点击右上角「新增 Agent」或「成员管理」添加团队成员。
+                    </div>
+                  )}
                 </div>
               </div>
-            );
-          })}
+            )}
 
-          {/* Inline Approval Cards */}
-          {pendingApprovals.map((approval) => {
-            const agent = agentsById.get(approval.agentId);
-            return (
-              <div
-                key={approval.id}
-                className="rounded-[6px] border border-ink/25 bg-canvas p-5 space-y-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-medium text-ink">
-                    <ShieldAlert className="h-4 w-4 text-accent-ember" />
-                    <span>高危操作待审批 · {agent?.name ?? "Agent"}</span>
+            {messages.map((msg) => (
+              <MessageRow
+                key={msg.id}
+                message={msg}
+                agent={msg.senderAgentId ? agentsById.get(msg.senderAgentId) : undefined}
+              />
+            ))}
+
+            {/* Live Streaming Bubbles */}
+            {streamingList.map((stream) => {
+              const agent = agentsById.get(stream.agentId);
+              if (!agent) return null;
+              return (
+                <div key={stream.runId} className="flex items-start gap-3">
+                  <AgentRoleIcon agent={agent} />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[12.5px] font-semibold text-ink">{agent.name}</span>
+                      <span className="text-[11px] text-steel">
+                        {agent.runtime === "claude" ? "Claude Code" : "Codex"}
+                      </span>
+                      <Badge variant="brand" className="text-[10px]">
+                        实时生成中…
+                      </Badge>
+                    </div>
+                    <div className="rounded-[16px] border border-brand/30 bg-card px-4 py-3 text-[13.5px] leading-[1.6] tracking-[-0.005em] text-charcoal shadow-lift">
+                      {stream.thinking && (
+                        <p className="mb-2.5 rounded-[10px] bg-soft-cloud px-3 py-2 text-xs text-steel whitespace-pre-wrap">
+                          {stream.thinking}
+                        </p>
+                      )}
+                      {stream.text ? (
+                        <MarkdownContent content={stream.text} streaming />
+                      ) : (
+                        <p className="text-steel">正在思考并调用工具…</p>
+                      )}
+                      {stream.toolSteps.length > 0 && (
+                        <div className="mt-3 space-y-1.5 border-t border-hairline pt-2.5">
+                          {stream.toolSteps.map((step) => (
+                            <div key={step.callId} className="flex items-center gap-2 text-xs text-steel">
+                              <Wrench className="h-3 w-3 shrink-0 text-brand" />
+                              <span className="rounded-[6px] bg-soft-cloud px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink">
+                                {step.toolName}
+                              </span>
+                              <span className="truncate">{step.argsSummary}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <Badge variant="default">等待审批</Badge>
                 </div>
-                <p className="text-sm font-medium text-ink">{approval.title}</p>
-                <pre className="overflow-x-auto rounded-[6px] border border-hairline bg-soft-cloud p-3 text-xs text-charcoal">
-                  {JSON.stringify(approval.payload, null, 2)}
-                </pre>
-                <div className="flex items-center gap-2 pt-1">
-                  <Button size="sm" onClick={() => void decideApproval(approval.id, true)}>
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    批准继续
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => void decideApproval(approval.id, false, "人类在群聊中拒绝执行")}
-                  >
-                    拒绝操作
-                  </Button>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
 
-          <div ref={bottomRef} />
+            {/* Inline Approval Cards */}
+            {pendingApprovals.map((approval) => {
+              const agent = agentsById.get(approval.agentId);
+              return (
+                <div
+                  key={approval.id}
+                  className="rounded-[16px] border border-danger-border bg-card p-5 shadow-lift space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                      <ShieldAlert className="h-4 w-4 text-destructive" />
+                      <span>高危操作待审批 · {agent?.name ?? "Agent"}</span>
+                    </div>
+                    <Badge variant="destructive">等待审批</Badge>
+                  </div>
+                  <p className="text-[13px] font-medium text-ink">{approval.title}</p>
+                  <pre className="overflow-x-auto rounded-[12px] border border-hairline bg-surface-code p-3 font-mono text-xs text-charcoal">
+                    {JSON.stringify(approval.payload, null, 2)}
+                  </pre>
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button size="sm" variant="brand" onClick={() => void decideApproval(approval.id, true)}>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      批准继续
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => void decideApproval(approval.id, false, "人类在群聊中拒绝执行")}
+                    >
+                      拒绝操作
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+
+            <div ref={bottomRef} />
+          </div>
         </div>
       </div>
-      </div>
 
-      {/* OpenAI Signature Floating Search-Pill Composer */}
-      <div className="relative border-t border-hairline bg-canvas px-6 py-4">
+      {/* Signature Floating Composer Card (Unsloth Studio-inspired two-row floating surface) */}
+      <div className="relative bg-gradient-to-t from-surface-chat via-surface-chat/95 to-transparent px-6 pb-5 pt-2">
         <div className="relative mx-auto max-w-3xl">
           {showMentionMenu && (
-            <div className="absolute bottom-full left-0 mb-2.5 w-72 rounded-[6px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal">
+            <div className="absolute bottom-full left-0 mb-2.5 w-72 rounded-[16px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal">
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-steel">直达指定 Agent</div>
               <div className="space-y-0.5">
                 {agents.map((a, idx) => {
@@ -778,7 +792,7 @@ export function ChatPanel() {
                     <button
                       key={a.id}
                       onClick={() => handleInsertMention(a.name)}
-                      className="flex w-full items-center justify-between rounded-[4px] px-2.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-soft-cloud cursor-pointer"
+                      className="flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-soft-cloud cursor-pointer"
                     >
                       <span className="flex items-center gap-2">
                         <span className={cn("h-2.5 w-2.5 rounded-full", identity.meshClass)} />
@@ -795,12 +809,12 @@ export function ChatPanel() {
           )}
 
           {attachError && (
-            <div className="mb-2 flex items-center justify-between rounded-[6px] border border-destructive/30 bg-soft-cloud px-3 py-1.5 text-xs text-destructive">
+            <div className="mb-2.5 flex items-center justify-between rounded-[12px] border border-danger-border bg-danger-soft px-3.5 py-2 text-xs font-medium text-destructive">
               <span>{attachError}</span>
               <button
                 type="button"
                 onClick={() => setAttachError(null)}
-                className="ml-2 text-graphite hover:text-ink cursor-pointer"
+                className="ml-2 rounded-full p-0.5 text-destructive/80 hover:bg-destructive/10 hover:text-destructive cursor-pointer"
                 aria-label="关闭附件错误提示"
               >
                 <X className="h-3.5 w-3.5" />
@@ -808,9 +822,9 @@ export function ChatPanel() {
             </div>
           )}
 
-          <div className="rounded-[24px] border border-hairline bg-surface-input px-3.5 py-2 shadow-lift transition-shadow duration-150 focus-within:ring-2 focus-within:ring-focus-ring">
+          <div className="rounded-[22px] border border-hairline bg-surface-input px-4 pb-3 pt-3 shadow-composer transition-all duration-150 focus-within:border-brand/45 focus-within:ring-2 focus-within:ring-focus-ring">
             {attachments.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1.5 border-b border-hairline pb-2">
+              <div className="mb-2.5 flex flex-wrap gap-1.5 border-b border-hairline pb-2.5">
                 {attachments.map((att) => (
                   <div
                     key={att.id}
@@ -823,7 +837,7 @@ export function ChatPanel() {
                     <button
                       type="button"
                       onClick={() => handleRemoveAttachment(att.id)}
-                      className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-hairline hover:text-ink cursor-pointer"
+                      className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-surface-pill hover:text-ink cursor-pointer"
                       aria-label={`移除附件 ${att.name}`}
                     >
                       <X className="h-3 w-3" />
@@ -833,70 +847,100 @@ export function ChatPanel() {
               </div>
             )}
 
-            <div className="flex items-end gap-2">
-              <button
-                type="button"
-                onClick={() => void handlePickFiles()}
-                title="添加文件附件（也支持拖拽或粘贴文件/截图）"
-                aria-label="添加文件"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-steel transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
-              >
-                <Paperclip className="h-4 w-4" />
-              </button>
-              {previewDraft ? (
-                <div className="min-h-[60px] max-h-56 flex-1 overflow-y-auto px-1 py-1.5 text-[15px] leading-[1.55] text-ink">
-                  {draft.trim() ? (
-                    <MarkdownContent content={draft} />
-                  ) : (
-                    <span className="text-mute">暂无可预览的 Markdown 内容</span>
-                  )}
-                </div>
-              ) : (
-                <Textarea
-                  value={draft}
-                  rows={2}
-                  className="border-0 bg-transparent px-1 py-1.5 text-[15px] leading-[1.5] shadow-none focus-visible:ring-0"
-                  placeholder="输入需求目标（支持 Markdown 与文件拖拽/粘贴，未 @ 时交由默认协调者，输入 @ 直达任意 Agent）..."
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setDraft(val);
-                    setShowMentionMenu(val.endsWith("@"));
-                  }}
-                  onPaste={(e) => {
-                    if (e.clipboardData.files && e.clipboardData.files.length > 0) {
-                      e.preventDefault();
-                      void ingestFileList(e.clipboardData.files);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      void handleSend();
-                    }
-                  }}
-                />
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewDraft((prev) => !prev);
-                  setShowMentionMenu(false);
-                }}
-                disabled={!draft.trim() && !previewDraft}
-                title={previewDraft ? "返回编辑" : "预览 Markdown"}
-                aria-label={previewDraft ? "返回编辑" : "预览 Markdown"}
-                className={cn(
-                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-steel transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40",
-                  previewDraft
-                    ? "bg-soft-cloud text-ink border-hairline"
-                    : "hover:bg-soft-cloud hover:text-ink"
+            {/* Top Input Area */}
+            {previewDraft ? (
+              <div className="min-h-[50px] max-h-56 overflow-y-auto px-1 py-1 text-[13.5px] leading-[1.6] text-ink">
+                {draft.trim() ? (
+                  <MarkdownContent content={draft} />
+                ) : (
+                  <span className="text-mute">暂无可预览的 Markdown 内容</span>
                 )}
-              >
-                {previewDraft ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </button>
+              </div>
+            ) : (
+              <Textarea
+                value={draft}
+                rows={2}
+                className="min-h-[48px] border-0 bg-transparent px-1 py-1 text-[13.5px] leading-[1.55] shadow-none focus-visible:border-0 focus-visible:ring-0"
+                placeholder="输入需求目标（支持 Markdown 与文件拖拽/粘贴，未 @ 时交由默认协调者，输入 @ 直达任意 Agent）..."
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setDraft(val);
+                  setShowMentionMenu(val.endsWith("@"));
+                }}
+                onPaste={(e) => {
+                  if (e.clipboardData.files && e.clipboardData.files.length > 0) {
+                    e.preventDefault();
+                    void ingestFileList(e.clipboardData.files);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+              />
+            )}
+
+            {/* Bottom Action Bar — Quiet Neutral Icons + Signature Emerald Active Toggles */}
+            <div className="mt-2 flex items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handlePickFiles()}
+                  title="添加文件附件（也支持拖拽或粘贴文件/截图）"
+                  aria-label="添加文件"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-graphite transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowMentionMenu((prev) => !prev)}
+                  title="选择 @ 提及的 Agent"
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                    showMentionMenu
+                      ? "bg-brand-soft text-brand"
+                      : "text-graphite hover:bg-soft-cloud hover:text-ink"
+                  )}
+                >
+                  <AtSign className="h-3.5 w-3.5" />
+                  <span>提及</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewDraft((prev) => !prev);
+                    setShowMentionMenu(false);
+                  }}
+                  disabled={!draft.trim() && !previewDraft}
+                  title={previewDraft ? "返回编辑" : "预览 Markdown"}
+                  aria-label={previewDraft ? "返回编辑" : "预览 Markdown"}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40",
+                    previewDraft
+                      ? "bg-brand-soft text-brand"
+                      : "text-graphite hover:bg-soft-cloud hover:text-ink"
+                  )}
+                >
+                  {previewDraft ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  <span>{previewDraft ? "编辑" : "预览"}</span>
+                </button>
+
+                {attachments.length > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2.5 py-1 text-[11px] font-medium text-brand">
+                    <Paperclip className="h-3 w-3" />
+                    {attachments.length} 个附件
+                  </span>
+                )}
+              </div>
+
               <Button
-                size="default"
-                className="h-9 shrink-0 px-4"
+                size="sm"
+                className="h-8 shrink-0 px-4"
                 onClick={() => void handleSend()}
                 disabled={!draft.trim() && attachments.length === 0}
               >
@@ -928,7 +972,7 @@ export function ChatPanel() {
 function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
   if (message.senderType === "system") {
     return (
-      <div className="rounded-[6px] border border-hairline bg-soft-cloud/60 px-4 py-2.5 text-xs text-graphite">
+      <div className="rounded-[12px] border border-hairline bg-card/70 px-4 py-2.5 text-xs text-graphite">
         {message.content}
       </div>
     );
@@ -937,13 +981,13 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
   if (message.senderType === "human") {
     const msgAttachments = message.metadata.attachments ?? [];
     return (
-      <div className="flex items-start gap-3.5">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+      <div className="flex items-start gap-3">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand text-brand-foreground shadow-[0_1px_2px_rgba(30,158,114,0.22)]">
           <User className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="text-[13px] font-medium text-ink">用户</div>
-          <div className="rounded-[6px] bg-soft-cloud px-4 py-3 text-[15px] leading-[1.6] tracking-[-0.01em] text-ink space-y-2.5">
+          <div className="text-[12.5px] font-semibold text-ink">用户</div>
+          <div className="rounded-[16px] bg-surface-bubble px-4 py-2.5 text-[13.5px] leading-[1.6] tracking-[-0.005em] text-ink space-y-2.5">
             {message.content && <MarkdownContent content={message.content} variant="human" />}
             {msgAttachments.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -953,7 +997,7 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
                     type="button"
                     title={`点击定位文件：${att.path}`}
                     onClick={() => void window.nexo.os.openExternal("finder", att.path)}
-                    className="inline-flex max-w-[260px] items-center gap-1.5 rounded-[6px] border border-hairline bg-canvas px-2.5 py-1 text-xs text-ink transition-colors hover:border-ink/35 cursor-pointer"
+                    className="inline-flex max-w-[260px] items-center gap-1.5 rounded-full border border-hairline bg-card px-2.5 py-1 text-xs text-ink transition-colors hover:border-brand/45 cursor-pointer"
                   >
                     <AttachmentKindIcon kind={att.kind} />
                     <span className="truncate font-medium">{att.name}</span>
@@ -971,27 +1015,27 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
   const toolSteps = message.metadata.toolSteps ?? [];
 
   return (
-    <div className="flex items-start gap-3.5">
+    <div className="flex items-start gap-3">
       <AgentRoleIcon agent={agent} />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex items-center gap-2">
-          <span className="text-[13px] font-medium text-ink">{agent?.name ?? "Agent"}</span>
-          <span className="text-xs text-steel">
+          <span className="text-[12.5px] font-semibold text-ink">{agent?.name ?? "Agent"}</span>
+          <span className="text-[11px] text-steel">
             {agent?.runtime === "claude" ? "Claude Code" : "Codex"}
           </span>
           {agent?.isCoordinator && (
-            <Badge variant="code" className="text-[10px]">
+            <Badge variant="brand" className="text-[10px]">
               {agent.role === "chief" ? "Chief" : "Lead"}
             </Badge>
           )}
         </div>
 
-        <div className="rounded-[6px] border border-hairline bg-canvas px-4 py-3.5 text-[15px] leading-[1.65] tracking-[-0.01em] text-charcoal">
+        <div className="rounded-[16px] border border-hairline bg-card px-4 py-3 text-[13.5px] leading-[1.6] tracking-[-0.005em] text-charcoal shadow-[0_1px_3px_rgba(0,0,0,0.025)]">
           <MarkdownContent content={message.content} />
 
           {toolSteps.length > 0 && (
             <Collapsible className="mt-3 border-t border-hairline pt-2.5">
-              <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-steel transition-colors hover:text-ink cursor-pointer">
+              <CollapsibleTrigger className="flex items-center gap-1.5 text-xs font-medium text-brand transition-opacity hover:opacity-80 cursor-pointer">
                 <ChevronDown className="h-3.5 w-3.5" />
                 <span>查看 {toolSteps.length} 步工具调用详情</span>
               </CollapsibleTrigger>
@@ -999,13 +1043,13 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
                 {toolSteps.map((step) => (
                   <div
                     key={step.callId}
-                    className="rounded-[6px] border border-hairline bg-soft-cloud/60 px-3 py-2 text-xs text-graphite"
+                    className="rounded-[10px] border border-hairline bg-surface-chat px-3 py-2 text-xs text-graphite"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-[4px] bg-canvas px-1.5 py-0.5 text-[11px] font-medium text-ink border border-hairline">
+                      <span className="rounded-[6px] border border-hairline bg-card px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink">
                         {step.toolName}
                       </span>
-                      <Badge variant={step.ok === false ? "destructive" : "outline"} className="text-[10px]">
+                      <Badge variant={step.ok === false ? "destructive" : "success"} className="text-[10px]">
                         {step.ok === false ? "失败" : "成功"}
                       </Badge>
                     </div>

@@ -1,11 +1,14 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-/* OpenAI paper-card: flat 6px corner radius ({rounded.sm}) + 1px hairline border */
+/* Crisp elevated studio card: 14px soft radius + 1px whisper hairline + barely-there lift */
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn("rounded-[6px] border border-hairline bg-card text-card-foreground", className)}
+      className={cn(
+        "rounded-[14px] border border-hairline bg-card text-card-foreground shadow-[0_1px_3px_rgba(0,0,0,0.025)]",
+        className
+      )}
       {...props}
     />
   );

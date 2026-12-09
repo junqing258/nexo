@@ -157,17 +157,17 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         </DialogHeader>
 
         <Tabs defaultValue="notifications">
-          {/* OpenAI category-chip pill tabs */}
-          <TabsList variant="pill" className="w-full gap-2">
-            <TabsTrigger value="notifications" className="flex-1 gap-1.5 py-2.5">
+          {/* Segmented Pill Tabs */}
+          <TabsList variant="pill" className="w-full">
+            <TabsTrigger value="notifications" className="flex-1 gap-1.5 py-2">
               <Bell className="h-3.5 w-3.5" />
               通知与远程 Webhook（ntfy）
             </TabsTrigger>
-            <TabsTrigger value="runtime" className="flex-1 gap-1.5 py-2.5">
+            <TabsTrigger value="runtime" className="flex-1 gap-1.5 py-2">
               <KeyRound className="h-3.5 w-3.5" />
               引擎与 API Keys
             </TabsTrigger>
-            <TabsTrigger value="skills" className="flex-1 gap-1.5 py-2.5">
+            <TabsTrigger value="skills" className="flex-1 gap-1.5 py-2">
               <BookOpen className="h-3.5 w-3.5" />
               Skills 技能库 ({skills.length})
             </TabsTrigger>
@@ -175,7 +175,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
           <TabsContent value="notifications" className="space-y-4">
             {testResult && (
-              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-2.5 text-xs font-medium text-ink">
+              <div className="rounded-[12px] border border-brand/20 bg-brand-soft px-4 py-2.5 text-xs font-medium text-ink">
                 {testResult}
               </div>
             )}
@@ -196,7 +196,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                         <Badge variant="outline" className="text-[10px]">
                           {ch.type === "native" ? "Electron 原生" : ch.type === "ntfy" ? "ntfy" : "JSON Webhook"}
                         </Badge>
-                        {ch.lastStatus === "ok" && <Badge variant="secondary">正常</Badge>}
+                        {ch.lastStatus === "ok" && <Badge variant="success">正常</Badge>}
                         {ch.lastStatus === "failed" && <Badge variant="destructive">最近失败</Badge>}
                       </div>
 
@@ -237,7 +237,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   </CardHeader>
                   <CardContent className="space-y-2 text-xs text-graphite">
                     {ch.type === "native" ? (
-                      <div className="flex items-center justify-between gap-3 rounded-[6px] bg-soft-cloud px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-3 rounded-[10px] bg-soft-cloud/80 px-3.5 py-2.5">
                         <span>仅当窗口未聚焦 / 最小化时弹出桌面通知</span>
                         <Switch
                           checked={ch.config.onlyWhenUnfocused ?? true}
@@ -255,7 +255,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                         />
                       </div>
                     ) : (
-                      <div className="space-y-1.5 rounded-[6px] bg-soft-cloud px-3.5 py-2.5">
+                      <div className="space-y-1.5 rounded-[10px] bg-soft-cloud/80 px-3.5 py-2.5">
                         <div className="break-all text-[11px] font-medium text-ink">
                           {ch.config.url}
                         </div>
@@ -341,15 +341,15 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </Card>
 
             {notificationLogs.length > 0 && (
-              <div className="overflow-hidden rounded-[6px] border border-hairline bg-canvas">
-                <div className="border-b border-hairline bg-soft-cloud px-3.5 py-2 text-[11px] font-medium text-ink">
+              <div className="overflow-hidden rounded-[14px] border border-hairline bg-card">
+                <div className="border-b border-hairline bg-soft-cloud/60 px-3.5 py-2 text-[11px] font-medium text-ink">
                   最近推送记录
                 </div>
                 <div className="max-h-32 divide-y divide-hairline overflow-y-auto text-xs">
                   {notificationLogs.slice(0, 8).map((log) => (
                     <div key={log.id} className="flex items-center justify-between gap-2 px-3.5 py-2">
                       <span className="truncate text-charcoal">{log.title}</span>
-                      <Badge variant={log.ok ? "secondary" : "destructive"} className="text-[10px]">
+                      <Badge variant={log.ok ? "success" : "destructive"} className="text-[10px]">
                         {log.ok ? "OK" : log.errorMessage ?? "ERR"}
                       </Badge>
                     </div>
@@ -403,7 +403,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     CC Switch 模型供应商（只读同步）
                   </CardTitle>
                   <div className="flex items-center gap-2">
-                    <Badge variant={ccSwitchStatus?.available ? "secondary" : "outline"}>
+                    <Badge variant={ccSwitchStatus?.available ? "brand" : "outline"}>
                       {ccSwitchStatus?.available
                         ? `已发现 ${ccSwitchStatus.providers.length} 个`
                         : "未检测到"}
@@ -420,7 +420,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   数据源：{ccSwitchStatus?.dbPath ?? "~/.cc-switch/cc-switch.db"}（严格只读，不修改原配置；每个 Agent 可在右侧抽屉独立指定供应商）
                 </div>
                 {ccSwitchStatus?.available && ccSwitchStatus.providers.length > 0 && (
-                  <div className="max-h-44 divide-y divide-hairline overflow-y-auto rounded-[6px] border border-hairline bg-canvas">
+                  <div className="max-h-44 divide-y divide-hairline overflow-y-auto rounded-[12px] border border-hairline bg-card">
                     {ccSwitchStatus.providers.map((p) => (
                       <div
                         key={p.id}
@@ -432,7 +432,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                             <Badge variant="code" className="text-[10px]">
                               {p.runtime === "claude" ? "Claude Code" : "Codex"}
                             </Badge>
-                            {p.isCurrent && <Badge variant="default">CC Switch 当前启用</Badge>}
+                            {p.isCurrent && <Badge variant="brand">CC Switch 当前启用</Badge>}
                           </div>
                           <div className="mt-0.5 truncate text-[11px] text-steel">
                             {p.defaultModel ? `默认模型: ${p.defaultModel}` : "默认模型: 自动"}
@@ -457,7 +457,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-medium text-ink">
                     <span>Anthropic API Key（Claude Code）</span>
-                    <Badge variant={settingsStatus?.hasAnthropicKey ? "default" : "outline"}>
+                    <Badge variant={settingsStatus?.hasAnthropicKey ? "success" : "outline"}>
                       {settingsStatus?.hasAnthropicKey ? "已配置" : "未配置"}
                     </Badge>
                   </div>
@@ -472,7 +472,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-medium text-ink">
                     <span>OpenAI API Key（Codex）</span>
-                    <Badge variant={settingsStatus?.hasOpenAiKey ? "default" : "outline"}>
+                    <Badge variant={settingsStatus?.hasOpenAiKey ? "success" : "outline"}>
                       {settingsStatus?.hasOpenAiKey ? "已配置" : "未配置"}
                     </Badge>
                   </div>
@@ -489,7 +489,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     <Check className="h-3.5 w-3.5" />
                     保存密钥
                   </Button>
-                  {savedNotice && <Badge variant="secondary">{savedNotice}</Badge>}
+                  {savedNotice && <Badge variant="brand">{savedNotice}</Badge>}
                 </div>
               </CardContent>
             </Card>
@@ -522,11 +522,11 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 </p>
 
                 {skills.length === 0 ? (
-                  <div className="rounded-[6px] border border-hairline bg-soft-cloud/60 px-4 py-6 text-center text-steel">
+                  <div className="rounded-[12px] border border-hairline bg-surface-chat px-4 py-6 text-center text-steel">
                     暂未发现本地 SKILL.md，可在下方新建自定义 Skill。
                   </div>
                 ) : (
-                  <div className="max-h-52 divide-y divide-hairline overflow-y-auto rounded-[6px] border border-hairline bg-canvas">
+                  <div className="max-h-52 divide-y divide-hairline overflow-y-auto rounded-[12px] border border-hairline bg-card">
                     {skills.map((skill) => (
                       <div
                         key={`${skill.source}:${skill.id}`}
@@ -538,7 +538,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                             <Badge variant="code" className="text-[10px]">
                               {skill.id}
                             </Badge>
-                            <Badge variant={skill.source === "nexo" ? "default" : "secondary"} className="text-[10px]">
+                            <Badge variant={skill.source === "nexo" ? "brand" : "secondary"} className="text-[10px]">
                               {skill.source === "project" ? "项目" : skill.source === "nexo" ? "Nexo 自定义" : "用户全局"}
                             </Badge>
                           </div>
@@ -584,7 +584,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               </CardHeader>
               <CardContent className="space-y-3">
                 {skillFeedback && (
-                  <div className="rounded-[6px] border border-hairline bg-soft-cloud px-3.5 py-2 text-xs text-ink">
+                  <div className="rounded-[12px] border border-brand/20 bg-brand-soft px-3.5 py-2 text-xs text-ink">
                     {skillFeedback}
                   </div>
                 )}

@@ -17,7 +17,7 @@ export function TabsList({ className, variant = "pill", ...props }: TabsListProp
         className={cn(
           variant === "underline"
             ? "inline-flex w-full items-center gap-1 border-b border-hairline bg-transparent"
-            : "inline-flex items-center gap-2 bg-transparent",
+            : "inline-flex items-center gap-1 rounded-full bg-soft-cloud p-1",
           className
         )}
         {...props}
@@ -35,8 +35,8 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       className={cn(
         variant === "underline"
-          ? "inline-flex items-center justify-center whitespace-nowrap border-b-[1.5px] border-transparent px-2.5 py-2.5 text-xs font-medium leading-none text-steel transition-colors duration-150 cursor-pointer hover:text-ink data-[state=active]:border-ink data-[state=active]:text-ink"
-          : "inline-flex items-center justify-center whitespace-nowrap rounded-full bg-soft-cloud px-4 py-2 text-xs font-medium leading-none text-ink transition-colors duration-150 cursor-pointer hover:bg-hairline/80 dark:hover:bg-accent data-[state=active]:bg-primary data-[state=active]:text-primary-foreground",
+          ? "inline-flex items-center justify-center whitespace-nowrap border-b-[2px] border-transparent px-2.5 py-2.5 text-xs font-medium leading-none text-steel transition-colors duration-150 cursor-pointer hover:text-ink data-[state=active]:border-brand data-[state=active]:text-ink"
+          : "inline-flex items-center justify-center whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-medium leading-none text-graphite transition-all duration-150 cursor-pointer hover:text-ink data-[state=active]:bg-card data-[state=active]:text-ink data-[state=active]:shadow-lift",
         className
       )}
       {...props}
