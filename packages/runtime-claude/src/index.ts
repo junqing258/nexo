@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { estimateModelContextWindow } from "@nexo/shared";
 import {
   buildSkillsPromptSection,
   type AgentRuntimeAdapter,
@@ -90,6 +91,33 @@ function extractToolResultText(content: unknown): string {
       .join("\n");
   }
   return content ? JSON.stringify(content) : "";
+}
+
+function extractClaudeContextTokens(usage: Record<string, unknown>): number {
+  const input = Number(usage.input_tokens ?? 0);
+  const cacheCreate = Number(usage.cache_creation_input_tokens ?? 0);
+  const cacheRead = Number(usage.cache_read_input_tokens ?? 0);
+  const output = Number(usage.output_tokens ?? 0);
+  const total = input + cacheCreate + cacheRead + output;
+  return Number.isFinite(total) && total > 0 ? total : 0;
+}
+
+function resolveClaudeContextWindow(
+  modelUsage: unknown,
+  resolvedModel: string | null
+): number {
+  if (modelUsage && typeof modelUsage === "object") {
+    const map = modelUsage as Record<string, Record<string, unknown> | undefined>;
+    if (resolvedModel && map[resolvedModel]) {
+      const cw = Number(map[resolvedModel]?.contextWindow ?? 0);
+      if (Number.isFinite(cw) && cw > 0) return cw;
+    }
+    for (const entry of Object.values(map)) {
+      const cw = Number(entry?.contextWindow ?? 0);
+      if (Number.isFinite(cw) && cw > 0) return cw;
+    }
+  }
+  return estimateModelContextWindow("claude", resolvedModel);
 }
 
 /**
@@ -254,17 +282,45 @@ export class ClaudeRuntimeAdapter implements AgentRuntimeAdapter {
             let resolvedSessionId = resumeId ?? "";
             let emittedSessionReady = false;
             let finalText = "";
+            let resolvedModel: string | null = input.model ?? null;
+            let lastMainContextTokens = 0;
 
             for await (const msg of stream) {
               const msgType = String(msg.type ?? "");
-              if (msgType === "system" && typeof msg.session_id === "string") {
-                resolvedSessionId = msg.session_id;
-                if (!emittedSessionReady) {
-                  emittedSessionReady = true;
-                  eventQueue.push({ type: "session_ready", sessionId: resolvedSessionId });
+              if (msgType === "system") {
+                if (typeof msg.model === "string" && msg.model.trim()) {
+                  resolvedModel = msg.model.trim();
+                }
+                if (typeof msg.session_id === "string") {
+                  resolvedSessionId = msg.session_id;
+                  if (!emittedSessionReady) {
+                    emittedSessionReady = true;
+                    eventQueue.push({ type: "session_ready", sessionId: resolvedSessionId });
+                  }
                 }
               } else if (msgType === "assistant") {
                 const messageObj = (msg.message ?? {}) as Record<string, unknown>;
+                const isMainLoop = !msg.parent_tool_use_id;
+                if (isMainLoop) {
+                  if (typeof messageObj.model === "string" && messageObj.model.trim()) {
+                    resolvedModel = messageObj.model.trim();
+                  }
+                  if (messageObj.usage && typeof messageObj.usage === "object") {
+                    const turnContext = extractClaudeContextTokens(
+                      messageObj.usage as Record<string, unknown>
+                    );
+                    if (turnContext > 0) {
+                      lastMainContextTokens = turnContext;
+                      eventQueue.push({
+                        type: "usage_report",
+                        inputTokens: 0,
+                        outputTokens: 0,
+                        contextUsedTokens: lastMainContextTokens,
+                        contextWindowTokens: estimateModelContextWindow("claude", resolvedModel),
+                      });
+                    }
+                  }
+                }
                 const content = Array.isArray(messageObj.content)
                   ? (messageObj.content as Array<Record<string, unknown>>)
                   : [];
@@ -316,11 +372,22 @@ export class ClaudeRuntimeAdapter implements AgentRuntimeAdapter {
                 }
               } else if (msgType === "result") {
                 const usage = (msg.usage ?? {}) as Record<string, unknown>;
+                const rawInput = Number(usage.input_tokens ?? 0);
+                const cacheCreate = Number(usage.cache_creation_input_tokens ?? 0);
+                const cacheRead = Number(usage.cache_read_input_tokens ?? 0);
+                const rawOutput = Number(usage.output_tokens ?? 0);
+                const totalInputTokens = rawInput + cacheCreate + cacheRead;
+                const contextWindowTokens = resolveClaudeContextWindow(msg.modelUsage, resolvedModel);
+                const fallbackContextTokens = extractClaudeContextTokens(usage);
+                const contextUsedTokens =
+                  lastMainContextTokens > 0 ? lastMainContextTokens : fallbackContextTokens;
+
                 eventQueue.push({
                   type: "usage_report",
-                  inputTokens: Number(usage.input_tokens ?? 0),
-                  outputTokens: Number(usage.output_tokens ?? 0),
+                  inputTokens: totalInputTokens,
+                  outputTokens: rawOutput,
                   costUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : undefined,
+                  ...(contextUsedTokens > 0 ? { contextUsedTokens, contextWindowTokens } : {}),
                 });
                 if (typeof msg.result === "string" && msg.result.length > 0) {
                   finalText = msg.result;

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   Agent,
   AgentBudgetConfig,
+  AgentContextUsage,
   AgentStatus,
   ApprovalRequest,
   CoordinatorMode,
@@ -81,12 +82,29 @@ export class NexoDatabase {
   }
 
   private runMigrations(): void {
-    const cols = this.db.prepare("PRAGMA table_info(agents)").all() as SqlRow[];
-    if (!cols.some((c) => c.name === "provider_id")) {
+    const agentCols = this.db.prepare("PRAGMA table_info(agents)").all() as SqlRow[];
+    if (!agentCols.some((c) => c.name === "provider_id")) {
       this.db.exec("ALTER TABLE agents ADD COLUMN provider_id TEXT NULL");
     }
-    if (!cols.some((c) => c.name === "allow_native_subagents")) {
+    if (!agentCols.some((c) => c.name === "allow_native_subagents")) {
       this.db.exec("ALTER TABLE agents ADD COLUMN allow_native_subagents INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!agentCols.some((c) => c.name === "context_used_tokens")) {
+      this.db.exec("ALTER TABLE agents ADD COLUMN context_used_tokens INTEGER NULL");
+    }
+    if (!agentCols.some((c) => c.name === "context_window_tokens")) {
+      this.db.exec("ALTER TABLE agents ADD COLUMN context_window_tokens INTEGER NULL");
+    }
+    if (!agentCols.some((c) => c.name === "context_updated_at")) {
+      this.db.exec("ALTER TABLE agents ADD COLUMN context_updated_at INTEGER NULL");
+    }
+
+    const runCols = this.db.prepare("PRAGMA table_info(execution_runs)").all() as SqlRow[];
+    if (!runCols.some((c) => c.name === "context_used_tokens")) {
+      this.db.exec("ALTER TABLE execution_runs ADD COLUMN context_used_tokens INTEGER NULL");
+    }
+    if (!runCols.some((c) => c.name === "context_window_tokens")) {
+      this.db.exec("ALTER TABLE execution_runs ADD COLUMN context_window_tokens INTEGER NULL");
     }
   }
 
@@ -348,7 +366,11 @@ export class NexoDatabase {
         `UPDATE agents
          SET name = ?, role = ?, is_coordinator = ?, avatar_icon = ?, accent_color = ?, system_prompt = ?,
              runtime = ?, provider_id = ?, model = ?, session_id = ?, access_mode = ?,
-             allow_native_subagents = ?, skills_json = ?, updated_at = ?
+             allow_native_subagents = ?, skills_json = ?,
+             context_used_tokens = CASE WHEN ? THEN NULL ELSE context_used_tokens END,
+             context_window_tokens = CASE WHEN ? THEN NULL ELSE context_window_tokens END,
+             context_updated_at = CASE WHEN ? THEN NULL ELSE context_updated_at END,
+             updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -371,6 +393,9 @@ export class NexoDatabase {
             ? 1
             : 0,
         JSON.stringify(patch.skills ?? current.skills),
+        runtimeChanged ? 1 : 0,
+        runtimeChanged ? 1 : 0,
+        runtimeChanged ? 1 : 0,
         now,
         agentId
       );
@@ -424,9 +449,41 @@ export class NexoDatabase {
 
   updateAgentSession(agentId: string, sessionId: string | null): Agent {
     const now = Date.now();
-    this.db
-      .prepare("UPDATE agents SET session_id = ?, updated_at = ? WHERE id = ?")
-      .run(sessionId, now, agentId);
+    if (sessionId === null) {
+      this.db
+        .prepare(
+          `UPDATE agents
+           SET session_id = NULL, context_used_tokens = NULL, context_window_tokens = NULL, context_updated_at = NULL, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(now, agentId);
+    } else {
+      this.db
+        .prepare("UPDATE agents SET session_id = ?, updated_at = ? WHERE id = ?")
+        .run(sessionId, now, agentId);
+    }
+    return this.getAgent(agentId)!;
+  }
+
+  updateAgentContextUsage(agentId: string, usage: AgentContextUsage | null): Agent {
+    const now = Date.now();
+    if (usage === null) {
+      this.db
+        .prepare(
+          `UPDATE agents
+           SET context_used_tokens = NULL, context_window_tokens = NULL, context_updated_at = NULL, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(now, agentId);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE agents
+           SET context_used_tokens = ?, context_window_tokens = ?, context_updated_at = ?, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(usage.usedTokens, usage.windowTokens, usage.updatedAt, now, agentId);
+    }
     return this.getAgent(agentId)!;
   }
 
@@ -710,6 +767,8 @@ export class NexoDatabase {
       runtimeSessionId?: string | null;
       inputTokens?: number;
       outputTokens?: number;
+      contextUsedTokens?: number | null;
+      contextWindowTokens?: number | null;
       costUsd?: number;
       errorSummary?: string | null;
     }
@@ -724,6 +783,8 @@ export class NexoDatabase {
         `UPDATE execution_runs
          SET status = ?, runtime_session_id = COALESCE(?, runtime_session_id),
              input_tokens = COALESCE(?, input_tokens), output_tokens = COALESCE(?, output_tokens),
+             context_used_tokens = COALESCE(?, context_used_tokens),
+             context_window_tokens = COALESCE(?, context_window_tokens),
              cost_usd = COALESCE(?, cost_usd), error_summary = ?, duration_ms = ?, finished_at = ?
          WHERE id = ?`
       )
@@ -732,6 +793,8 @@ export class NexoDatabase {
         patch.runtimeSessionId ?? null,
         patch.inputTokens ?? null,
         patch.outputTokens ?? null,
+        patch.contextUsedTokens ?? null,
+        patch.contextWindowTokens ?? null,
         patch.costUsd ?? null,
         patch.errorSummary ?? null,
         durationMs,
@@ -1164,6 +1227,18 @@ function mapAgent(r: SqlRow): Agent {
     allowNativeSubagents: Boolean(r.allow_native_subagents),
     skills: safeJson<string[]>(r.skills_json, []),
     budgetConfig: safeJson<AgentBudgetConfig>(r.budget_config_json, DEFAULT_AGENT_BUDGET),
+    contextUsage:
+      r.context_used_tokens !== null &&
+      r.context_used_tokens !== undefined &&
+      r.context_window_tokens !== null &&
+      r.context_window_tokens !== undefined &&
+      Number(r.context_window_tokens) > 0
+        ? {
+            usedTokens: Number(r.context_used_tokens),
+            windowTokens: Number(r.context_window_tokens),
+            updatedAt: Number(r.context_updated_at ?? r.updated_at ?? 0),
+          }
+        : null,
     queueDepth: r.queue_depth !== undefined ? Number(r.queue_depth) : 0,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
@@ -1238,6 +1313,14 @@ function mapRun(r: SqlRow): ExecutionRun {
     status: String(r.status) as ExecutionRun["status"],
     inputTokens: Number(r.input_tokens ?? 0),
     outputTokens: Number(r.output_tokens ?? 0),
+    contextUsedTokens:
+      r.context_used_tokens !== null && r.context_used_tokens !== undefined
+        ? Number(r.context_used_tokens)
+        : null,
+    contextWindowTokens:
+      r.context_window_tokens !== null && r.context_window_tokens !== undefined
+        ? Number(r.context_window_tokens)
+        : null,
     costUsd: Number(r.cost_usd ?? 0),
     durationMs: r.duration_ms !== null ? Number(r.duration_ms) : null,
     errorSummary: r.error_summary ? String(r.error_summary) : null,

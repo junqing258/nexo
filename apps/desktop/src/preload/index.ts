@@ -78,6 +78,16 @@ const api: NexoDesktopApi = {
     testChannel: (channelId) => ipcRenderer.invoke("nexo:notifications:testChannel", channelId),
     listLogs: (limit) => ipcRenderer.invoke("nexo:notifications:listLogs", limit),
   },
+  voice: {
+    getStatus: () => ipcRenderer.invoke("nexo:voice:getStatus"),
+    updateConfig: (patch) => ipcRenderer.invoke("nexo:voice:updateConfig", patch),
+    pickModelDir: () => ipcRenderer.invoke("nexo:voice:pickModelDir"),
+    downloadModel: (opts) => ipcRenderer.invoke("nexo:voice:downloadModel", opts),
+    cancelDownload: () => ipcRenderer.invoke("nexo:voice:cancelDownload"),
+    transcribe: (input) => ipcRenderer.invoke("nexo:voice:transcribe", input),
+    testConnection: () => ipcRenderer.invoke("nexo:voice:testConnection"),
+    requestMicPermission: () => ipcRenderer.invoke("nexo:voice:requestMicPermission"),
+  },
   events: {
     subscribe: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: EngineStreamEvent) => listener(payload);

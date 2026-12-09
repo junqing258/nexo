@@ -106,6 +106,12 @@ export interface Team {
   updatedAt: number;
 }
 
+export interface AgentContextUsage {
+  usedTokens: number;
+  windowTokens: number;
+  updatedAt: number;
+}
+
 export interface Agent {
   id: string;
   teamId: string;
@@ -129,6 +135,7 @@ export interface Agent {
   allowNativeSubagents: boolean;
   skills: string[];
   budgetConfig: AgentBudgetConfig;
+  contextUsage?: AgentContextUsage | null;
   queueDepth?: number;
   createdAt: number;
   updatedAt: number;
@@ -216,6 +223,8 @@ export interface ExecutionRun {
   status: "running" | "completed" | "failed" | "cancelled" | "timeout";
   inputTokens: number;
   outputTokens: number;
+  contextUsedTokens?: number | null;
+  contextWindowTokens?: number | null;
   costUsd: number;
   durationMs: number | null;
   errorSummary: string | null;
@@ -335,6 +344,65 @@ export interface TeamMetricsSummary {
   }>;
 }
 
+export type VoiceEngineMode = "local" | "api";
+
+export type VoiceLanguage = "auto" | "zh" | "en" | "ja" | "ko" | "yue";
+
+export type VoiceApiPreset = "siliconflow" | "funasr_fastapi" | "openai_compatible";
+
+export type VoiceModelSource = "github" | "hf_mirror";
+
+export interface VoiceConfig {
+  mode: VoiceEngineMode;
+  language: VoiceLanguage;
+  useItn: boolean;
+  autoSend: boolean;
+  inputDeviceId: string | null;
+  localModelDir: string | null;
+  localThreads: number;
+  modelSource: VoiceModelSource;
+  apiPreset: VoiceApiPreset;
+  apiEndpoint: string;
+  apiModel: string;
+}
+
+export interface VoiceModelDownloadProgress {
+  status: "idle" | "downloading" | "extracting" | "completed" | "error" | "cancelled";
+  percent: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  message?: string;
+}
+
+export interface VoiceStatus {
+  config: VoiceConfig;
+  defaultModelDir: string;
+  resolvedModelDir: string;
+  localModelReady: boolean;
+  localModelFile: string | null;
+  localRuntimeAvailable: boolean;
+  localRuntimeError?: string | null;
+  hasApiKey: boolean;
+  ready: boolean;
+  download: VoiceModelDownloadProgress;
+}
+
+export interface VoiceTranscribeInput {
+  wavBase64: string;
+  sampleRate?: number;
+  language?: VoiceLanguage;
+}
+
+export interface VoiceTranscribeResult {
+  text: string;
+  rawText?: string;
+  language?: string;
+  emotion?: string;
+  event?: string;
+  durationMs: number;
+  mode: VoiceEngineMode;
+}
+
 export const STATUS_LABEL_MAP: Record<AgentStatus, string> = {
   idle: "候命",
   running: "执行中",
@@ -354,4 +422,40 @@ export function getAgentStatusLabel(agent: Pick<Agent, "status" | "waitingReason
     return WAITING_REASON_LABEL_MAP[agent.waitingReason];
   }
   return STATUS_LABEL_MAP[agent.status];
+}
+
+/**
+ * Fallback context window size (in tokens) when the runtime does not report an exact limit.
+ */
+export function estimateModelContextWindow(runtime: RuntimeKind, model?: string | null): number {
+  const m = (model ?? "").trim().toLowerCase();
+  if (m) {
+    if (/\[1m\]|\b1m\b|1000k/.test(m)) return 1_000_000;
+    if (m.includes("gpt-4.1")) return 1_047_576;
+    if (m.includes("gpt-5") || m.includes("codex")) return 258_400;
+    if (m.includes("gpt-4o")) return 128_000;
+    if (m.includes("o1") || m.includes("o3") || m.includes("o4")) return 200_000;
+    if (m.includes("claude")) return 200_000;
+  }
+  return runtime === "codex" ? 258_400 : 200_000;
+}
+
+export function getContextUsagePercent(usage: Pick<AgentContextUsage, "usedTokens" | "windowTokens"> | null | undefined): number | null {
+  if (!usage || !Number.isFinite(usage.usedTokens) || !Number.isFinite(usage.windowTokens) || usage.windowTokens <= 0) {
+    return null;
+  }
+  return Math.max(0, Math.min(100, Math.round((usage.usedTokens / usage.windowTokens) * 100)));
+}
+
+export function formatCompactTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (tokens >= 1_000_000) {
+    const val = tokens / 1_000_000;
+    return `${val >= 10 ? val.toFixed(0) : val.toFixed(val % 1 === 0 ? 0 : 1)}M`;
+  }
+  if (tokens >= 1_000) {
+    const val = tokens / 1_000;
+    return `${val >= 100 ? Math.round(val) : val.toFixed(val % 1 === 0 ? 0 : 1)}k`;
+  }
+  return String(Math.round(tokens));
 }

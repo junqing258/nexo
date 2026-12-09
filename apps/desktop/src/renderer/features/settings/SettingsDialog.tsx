@@ -1,6 +1,33 @@
-import React, { useState } from "react";
-import { Bell, BookOpen, Check, KeyRound, Layers, Pencil, Plus, RefreshCw, Send, Trash2, Webhook } from "lucide-react";
-import type { NotifyEventType, SkillDefinition } from "@nexo/shared";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Bell,
+  BookOpen,
+  Check,
+  Cloud,
+  Cpu,
+  Download,
+  FolderOpen,
+  KeyRound,
+  Layers,
+  Loader2,
+  Mic,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Square,
+  Trash2,
+  Webhook,
+  X,
+} from "lucide-react";
+import type {
+  NotifyEventType,
+  SkillDefinition,
+  VoiceApiPreset,
+  VoiceLanguage,
+  VoiceModelSource,
+} from "@nexo/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,6 +42,11 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatIpcError } from "@/lib/agentTheme";
+import {
+  BrowserVoiceRecorder,
+  listAudioInputDevices,
+  type AudioInputDeviceInfo,
+} from "@/lib/voiceRecorder";
 import { useNexoStore } from "@/stores/useNexoStore";
 
 const ALL_EVENTS: Array<{ key: NotifyEventType; label: string }> = [
@@ -25,19 +57,126 @@ const ALL_EVENTS: Array<{ key: NotifyEventType; label: string }> = [
   { key: "agent_error", label: "执行异常" },
 ];
 
-export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+const VOICE_LANGUAGES: Array<{ value: VoiceLanguage; label: string }> = [
+  { value: "auto", label: "自动" },
+  { value: "zh", label: "中文" },
+  { value: "en", label: "English" },
+  { value: "yue", label: "粤语" },
+  { value: "ja", label: "日本語" },
+  { value: "ko", label: "한국어" },
+];
+
+const VOICE_API_PRESET_DEFAULTS: Record<
+  VoiceApiPreset,
+  { label: string; endpoint: string; model: string; hint: string }
+> = {
+  siliconflow: {
+    label: "SiliconFlow",
+    endpoint: "https://api.siliconflow.cn/v1/audio/transcriptions",
+    model: "FunAudioLLM/SenseVoiceSmall",
+    hint: "使用硅基流动托管的 FunAudioLLM/SenseVoiceSmall 接口（需配置 API Key）",
+  },
+  funasr_fastapi: {
+    label: "本地 SenseVoice FastAPI",
+    endpoint: "http://127.0.0.1:50000/api/v1/asr",
+    model: "iic/SenseVoiceSmall",
+    hint: "对接官方 FunAudioLLM/SenseVoice api.py 服务（POST multipart files + lang）",
+  },
+  openai_compatible: {
+    label: "OpenAI 兼容 API",
+    endpoint: "http://127.0.0.1:8000/v1/audio/transcriptions",
+    model: "FunAudioLLM/SenseVoiceSmall",
+    hint: "对接任意 OpenAI /v1/audio/transcriptions 兼容的 SenseVoice 代理服务",
+  },
+};
+
+function formatMegabytes(bytes: number): string {
+  if (bytes <= 0) return "0 MB";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export type SettingsTabKey = "notifications" | "runtime" | "skills" | "voice";
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  activeTab,
+  onActiveTabChange,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  activeTab?: SettingsTabKey;
+  onActiveTabChange?: (tab: SettingsTabKey) => void;
+}) {
   const {
     activeTeamId,
     settingsStatus,
     ccSwitchStatus,
+    voiceStatus,
     skills,
     notificationChannels,
     notificationLogs,
     refreshSettings,
     refreshCcSwitch,
+    refreshVoiceStatus,
+    updateVoiceConfig,
     refreshSkills,
     refreshNotifications,
   } = useNexoStore();
+
+  const [internalTab, setInternalTab] = useState<SettingsTabKey>("notifications");
+  const currentTab = activeTab ?? internalTab;
+  const handleTabChange = (val: string) => {
+    const next = val as SettingsTabKey;
+    setInternalTab(next);
+    onActiveTabChange?.(next);
+  };
+
+  // Voice API form draft synced from voiceStatus
+  const [voiceEndpoint, setVoiceEndpoint] = useState("");
+  const [voiceModel, setVoiceModel] = useState("");
+  const [voiceApiKey, setVoiceApiKey] = useState("");
+  const [voiceFeedback, setVoiceFeedback] = useState<string | null>(null);
+  const [voiceTesting, setVoiceTesting] = useState(false);
+  const [micDevices, setMicDevices] = useState<AudioInputDeviceInfo[]>([]);
+  const [selfTestState, setSelfTestState] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [selfTestAudioUrl, setSelfTestAudioUrl] = useState<string | null>(null);
+  const [selfTestResult, setSelfTestResult] = useState<string | null>(null);
+  const selfTestRecorderRef = useRef<BrowserVoiceRecorder | null>(null);
+
+  const refreshMicDevices = async () => {
+    try {
+      const devices = await listAudioInputDevices();
+      setMicDevices(devices);
+    } catch {
+      setMicDevices([]);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      void refreshVoiceStatus();
+      void refreshMicDevices();
+    } else {
+      void selfTestRecorderRef.current?.cancel();
+      setSelfTestState("idle");
+    }
+  }, [open, refreshVoiceStatus]);
+
+  useEffect(() => {
+    return () => {
+      void selfTestRecorderRef.current?.cancel();
+      if (selfTestAudioUrl) {
+        URL.revokeObjectURL(selfTestAudioUrl);
+      }
+    };
+  }, [selfTestAudioUrl]);
+
+  useEffect(() => {
+    if (!voiceStatus) return;
+    setVoiceEndpoint(voiceStatus.config.apiEndpoint);
+    setVoiceModel(voiceStatus.config.apiModel);
+  }, [voiceStatus?.config.apiEndpoint, voiceStatus?.config.apiModel]);
 
   const [openAiKey, setOpenAiKey] = useState("");
   const [anthropicKey, setAnthropicKey] = useState("");
@@ -146,6 +285,142 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     }
   };
 
+  const handleSaveVoiceApi = async () => {
+    setVoiceFeedback(null);
+    try {
+      await updateVoiceConfig({
+        apiEndpoint: voiceEndpoint.trim(),
+        apiModel: voiceModel.trim(),
+        ...(voiceApiKey.trim() ? { apiKey: voiceApiKey.trim() } : {}),
+      });
+      setVoiceApiKey("");
+      setVoiceFeedback("✅ SenseVoice API 配置已保存");
+    } catch (err) {
+      setVoiceFeedback(`❌ 保存失败：${formatIpcError(err)}`);
+    }
+  };
+
+  const handleApplyVoicePreset = async (preset: VoiceApiPreset) => {
+    const presetCfg = VOICE_API_PRESET_DEFAULTS[preset];
+    setVoiceEndpoint(presetCfg.endpoint);
+    setVoiceModel(presetCfg.model);
+    setVoiceFeedback(null);
+    await updateVoiceConfig({
+      apiPreset: preset,
+      apiEndpoint: presetCfg.endpoint,
+      apiModel: presetCfg.model,
+    });
+  };
+
+  const handleDownloadVoiceModel = async (source?: VoiceModelSource) => {
+    setVoiceFeedback(null);
+    try {
+      await window.nexo.voice.downloadModel(source ? { source } : undefined);
+      await refreshVoiceStatus();
+      setVoiceFeedback("✅ SenseVoiceSmall 本地模型下载完成，可立即使用语音输入");
+    } catch (err) {
+      await refreshVoiceStatus();
+      setVoiceFeedback(`❌ 下载失败：${formatIpcError(err)}`);
+    }
+  };
+
+  const handlePickVoiceModelDir = async () => {
+    setVoiceFeedback(null);
+    const picked = await window.nexo.voice.pickModelDir();
+    if (!picked) return;
+    const next = await updateVoiceConfig({ localModelDir: picked });
+    if (next?.localModelReady) {
+      setVoiceFeedback(`✅ 已加载本地模型目录：${picked}`);
+    } else {
+      setVoiceFeedback("⚠️ 所选目录未检测到 model.int8.onnx / model.onnx 与 tokens.txt");
+    }
+  };
+
+  const handleTestVoice = async () => {
+    setVoiceTesting(true);
+    setVoiceFeedback("正在测试 SenseVoice 语音识别引擎...");
+    try {
+      const res = await window.nexo.voice.testConnection();
+      setVoiceFeedback(res.ok ? `✅ ${res.message}` : `❌ ${res.message}`);
+    } catch (err) {
+      setVoiceFeedback(`❌ 测试失败：${formatIpcError(err)}`);
+    } finally {
+      setVoiceTesting(false);
+    }
+  };
+
+  const handleCheckMicPermission = async () => {
+    setVoiceFeedback(null);
+    try {
+      const res = await window.nexo.voice.requestMicPermission();
+      await refreshMicDevices();
+      setVoiceFeedback(
+        res.granted
+          ? "✅ 麦克风权限已授权，可以正常录音"
+          : `⚠️ 麦克风权限状态：${res.status}，请在系统隐私设置中允许 Nexo 访问麦克风`
+      );
+    } catch (err) {
+      setVoiceFeedback(`❌ 权限检查失败：${formatIpcError(err)}`);
+    }
+  };
+
+  const handleToggleSelfTestRecord = async () => {
+    if (selfTestState === "transcribing") return;
+
+    if (selfTestState === "recording") {
+      setSelfTestState("transcribing");
+      setSelfTestResult("正在使用 SenseVoice 转写测试录音...");
+      try {
+        const recorded = await selfTestRecorderRef.current!.stop();
+        const rawBytes = Uint8Array.from(atob(recorded.wavBase64), (c) => c.charCodeAt(0));
+        const nextUrl = URL.createObjectURL(new Blob([rawBytes], { type: "audio/wav" }));
+        setSelfTestAudioUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+
+        const res = await window.nexo.voice.transcribe({
+          wavBase64: recorded.wavBase64,
+          sampleRate: recorded.sampleRate,
+        });
+        const peakPct = Math.round(recorded.peakLevel * 100);
+        setSelfTestResult(
+          `识别结果：「${res.text || "(空)"}」 · 设备：${recorded.deviceLabel} · 时长 ${(recorded.audioDurationMs / 1000).toFixed(1)}s · 峰值 ${peakPct}% · 耗时 ${res.durationMs}ms`
+        );
+      } catch (err) {
+        setSelfTestResult(`❌ 自测失败：${formatIpcError(err)}`);
+      } finally {
+        setSelfTestState("idle");
+      }
+      return;
+    }
+
+    setVoiceFeedback(null);
+    setSelfTestResult(null);
+    try {
+      const perm = await window.nexo.voice.requestMicPermission();
+      if (!perm.granted) {
+        setVoiceFeedback("⚠️ 麦克风权限未授权，请先允许 Nexo 访问麦克风");
+        return;
+      }
+      if (!selfTestRecorderRef.current) {
+        selfTestRecorderRef.current = new BrowserVoiceRecorder();
+      }
+      await selfTestRecorderRef.current.start({
+        deviceId: voiceStatus?.config.inputDeviceId ?? null,
+      });
+      await refreshMicDevices();
+      setSelfTestState("recording");
+    } catch (err) {
+      setSelfTestState("idle");
+      setVoiceFeedback(`❌ 启动自测录音失败：${formatIpcError(err)}`);
+    }
+  };
+
+  const voiceDownload = voiceStatus?.download;
+  const isVoiceDownloading =
+    voiceDownload?.status === "downloading" || voiceDownload?.status === "extracting";
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -156,20 +431,24 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue="notifications">
+        <Tabs value={currentTab} onValueChange={handleTabChange}>
           {/* Segmented Pill Tabs */}
           <TabsList variant="pill" className="w-full">
             <TabsTrigger value="notifications" className="flex-1 gap-1.5 py-2">
               <Bell className="h-3.5 w-3.5" />
-              通知与远程 Webhook（ntfy）
+              通知推送
             </TabsTrigger>
             <TabsTrigger value="runtime" className="flex-1 gap-1.5 py-2">
               <KeyRound className="h-3.5 w-3.5" />
-              引擎与 API Keys
+              引擎与密钥
             </TabsTrigger>
             <TabsTrigger value="skills" className="flex-1 gap-1.5 py-2">
               <BookOpen className="h-3.5 w-3.5" />
-              Skills 技能库 ({skills.length})
+              Skills ({skills.length})
+            </TabsTrigger>
+            <TabsTrigger value="voice" className="flex-1 gap-1.5 py-2">
+              <Mic className="h-3.5 w-3.5" />
+              语音输入
             </TabsTrigger>
           </TabsList>
 
@@ -630,6 +909,421 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 </div>
               </CardContent>
             </Card>
+          </TabsContent>
+
+          <TabsContent value="voice" className="space-y-4">
+            {voiceFeedback && (
+              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-2.5 text-xs font-medium text-ink">
+                {voiceFeedback}
+              </div>
+            )}
+
+            <Card>
+              <CardHeader className="pb-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-1.5 text-[13px]">
+                    <Mic className="h-4 w-4 text-ink" />
+                    SenseVoice 语音识别引擎
+                  </CardTitle>
+                  <Badge variant={voiceStatus?.ready ? "success" : "outline"}>
+                    {voiceStatus?.ready ? "已就绪" : "待配置"}
+                  </Badge>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-graphite">推理模式</span>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={voiceStatus?.config.mode !== "api" ? "default" : "secondary"}
+                      onClick={() => void updateVoiceConfig({ mode: "local" })}
+                    >
+                      <Cpu className="h-3.5 w-3.5" />
+                      本地离线 (ONNX)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={voiceStatus?.config.mode === "api" ? "default" : "secondary"}
+                      onClick={() => void updateVoiceConfig({ mode: "api" })}
+                    >
+                      <Cloud className="h-3.5 w-3.5" />
+                      HTTP API
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-graphite">识别语种</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {VOICE_LANGUAGES.map((item) => (
+                      <Button
+                        key={item.value}
+                        size="sm"
+                        className="h-7 px-2.5 text-[11px]"
+                        variant={voiceStatus?.config.language === item.value ? "default" : "secondary"}
+                        onClick={() => void updateVoiceConfig({ language: item.value })}
+                      >
+                        {item.label}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-3 rounded-[6px] bg-soft-cloud px-3.5 py-2.5">
+                    <div>
+                      <div className="font-medium text-ink">逆文本标准化 (ITN)</div>
+                      <div className="text-[11px] text-graphite">
+                        自动将口语数字、日期与标点规整为书面格式
+                      </div>
+                    </div>
+                    <Switch
+                      checked={voiceStatus?.config.useItn ?? true}
+                      onCheckedChange={(checked) => void updateVoiceConfig({ useItn: checked })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-[6px] bg-soft-cloud px-3.5 py-2.5">
+                    <div>
+                      <div className="font-medium text-ink">识别完成后自动发送消息</div>
+                      <div className="text-[11px] text-graphite">
+                        默认关闭：识别文本先填入聊天输入框，方便修改或配合 @ / 命令发送
+                      </div>
+                    </div>
+                    <Switch
+                      checked={voiceStatus?.config.autoSend ?? false}
+                      onCheckedChange={(checked) => void updateVoiceConfig({ autoSend: checked })}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-graphite">输入麦克风设备</span>
+                    <button
+                      type="button"
+                      onClick={() => void refreshMicDevices()}
+                      className="text-[11px] text-steel transition-colors hover:text-ink cursor-pointer"
+                    >
+                      刷新设备列表
+                    </button>
+                  </div>
+                  <select
+                    value={voiceStatus?.config.inputDeviceId ?? ""}
+                    onChange={(e) => void updateVoiceConfig({ inputDeviceId: e.target.value || null })}
+                    className="flex h-8 w-full rounded-[6px] border border-hairline bg-canvas px-2.5 text-xs text-ink outline-none focus:border-ink/40"
+                  >
+                    <option value="">系统默认麦克风</option>
+                    {micDevices.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-2 rounded-[6px] border border-hairline bg-card px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium text-ink">录音试听与识别自测</div>
+                      <div className="text-[11px] text-steel">
+                        录制一段测试语音，可回放实际送入 SenseVoice 的 16kHz 音频并查看转写结果
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={selfTestState === "recording" ? "destructive" : "secondary"}
+                      disabled={selfTestState === "transcribing" || !voiceStatus?.ready}
+                      onClick={() => void handleToggleSelfTestRecord()}
+                    >
+                      {selfTestState === "transcribing" ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          识别中...
+                        </>
+                      ) : selfTestState === "recording" ? (
+                        <>
+                          <Square className="h-3 w-3 fill-current" />
+                          停止并识别
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-3.5 w-3.5" />
+                          开始录音测试
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                  {selfTestResult && (
+                    <div className="rounded-[4px] bg-soft-cloud px-2.5 py-1.5 text-[11px] text-ink">
+                      {selfTestResult}
+                    </div>
+                  )}
+                  {selfTestAudioUrl && (
+                    <audio controls src={selfTestAudioUrl} className="h-8 w-full" />
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-steel">
+                    快捷键：<code className="rounded bg-soft-cloud px-1.5 py-0.5 text-ink">⌘⇧V</code>{" "}
+                    开始/停止录音 · <code className="rounded bg-soft-cloud px-1.5 py-0.5 text-ink">Esc</code> 取消
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" variant="outline" onClick={() => void handleCheckMicPermission()}>
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      检查麦克风
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={voiceTesting || isVoiceDownloading}
+                      onClick={() => void handleTestVoice()}
+                    >
+                      {voiceTesting ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      测试引擎
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {voiceStatus?.config.mode !== "api" ? (
+              <Card>
+                <CardHeader className="pb-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <CardTitle className="flex items-center gap-1.5 text-[13px]">
+                      <Cpu className="h-4 w-4 text-ink" />
+                      本地 SenseVoiceSmall ONNX 模型（sherpa-onnx）
+                    </CardTitle>
+                    <Badge variant={voiceStatus?.localModelReady ? "success" : "outline"}>
+                      {voiceStatus?.localModelReady ? "模型已安装" : "未下载"}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div className="rounded-[6px] bg-soft-cloud px-3.5 py-2.5 space-y-1">
+                    <div className="text-[11px] text-graphite">
+                      模型目录：<span className="break-all font-mono text-ink">{voiceStatus?.resolvedModelDir ?? "~/.nexo/models/sensevoice"}</span>
+                    </div>
+                    <div className="text-[11px] text-steel">
+                      {voiceStatus?.localModelReady
+                        ? `已检测到模型文件：${voiceStatus.localModelFile?.split("/").pop() ?? "model.int8.onnx"} + tokens.txt`
+                        : "支持 SenseVoiceSmall int8 量化模型（中/英/日/韩/粤多语种，完全离线、免 Python 与 API Key）"}
+                    </div>
+                    {!voiceStatus ? (
+                      <div className="text-[11px] text-destructive">
+                        未连接到主进程语音服务（如在开发模式刚更新代码，请重启 pnpm dev 以重新加载主进程与 Preload）。
+                      </div>
+                    ) : (
+                      !voiceStatus.localRuntimeAvailable && (
+                        <div className="text-[11px] text-destructive">
+                          未检测到本机 sherpa-onnx-node 原生运行时
+                          {voiceStatus.localRuntimeError ? `（${voiceStatus.localRuntimeError}）` : ""}
+                          ，请检查依赖或切换至 HTTP API 模式。
+                        </div>
+                      )
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-graphite">下载源</span>
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm"
+                        className="h-7 px-2.5 text-[11px]"
+                        variant={(voiceStatus?.config.modelSource ?? "github") === "github" ? "default" : "secondary"}
+                        disabled={isVoiceDownloading}
+                        onClick={() => void updateVoiceConfig({ modelSource: "github" })}
+                      >
+                        GitHub 官方
+                      </Button>
+                      <Button
+                        size="sm"
+                        className="h-7 px-2.5 text-[11px]"
+                        variant={voiceStatus?.config.modelSource === "hf_mirror" ? "default" : "secondary"}
+                        disabled={isVoiceDownloading}
+                        onClick={() => void updateVoiceConfig({ modelSource: "hf_mirror" })}
+                      >
+                        国内镜像 (hf-mirror)
+                      </Button>
+                    </div>
+                  </div>
+
+                  {isVoiceDownloading && voiceDownload && (
+                    <div className="space-y-1.5 rounded-[6px] border border-hairline bg-card px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate font-medium text-ink">
+                          {voiceDownload.message ?? "正在下载模型..."}
+                        </span>
+                        <span className="shrink-0 font-mono text-steel tabular-nums">
+                          {voiceDownload.percent}%
+                          {voiceDownload.totalBytes > 0
+                            ? ` · ${formatMegabytes(voiceDownload.downloadedBytes)} / ${formatMegabytes(voiceDownload.totalBytes)}`
+                            : voiceDownload.downloadedBytes > 0
+                              ? ` · ${formatMegabytes(voiceDownload.downloadedBytes)}`
+                              : ""}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-soft-cloud">
+                        <div
+                          className="h-full rounded-full bg-primary transition-[width] duration-200"
+                          style={{ width: `${Math.max(4, voiceDownload.percent)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isVoiceDownloading ? (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => void window.nexo.voice.cancelDownload()}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        取消下载
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        onClick={() => void handleDownloadVoiceModel(voiceStatus?.config.modelSource)}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {voiceStatus?.localModelReady ? "重新下载模型 (int8)" : "一键下载 SenseVoiceSmall (int8)"}
+                      </Button>
+                    )}
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isVoiceDownloading}
+                      onClick={() => void handlePickVoiceModelDir()}
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      选择本地目录
+                    </Button>
+
+                    {voiceStatus?.config.localModelDir && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isVoiceDownloading}
+                        onClick={() => void updateVoiceConfig({ localModelDir: null })}
+                      >
+                        恢复默认目录
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-graphite">推理线程数（CPU）</span>
+                    <div className="flex gap-1.5">
+                      {[1, 2, 4, 8].map((n) => (
+                        <Button
+                          key={n}
+                          size="sm"
+                          className="h-7 w-9 px-0 text-[11px]"
+                          variant={voiceStatus?.config.localThreads === n ? "default" : "secondary"}
+                          onClick={() => void updateVoiceConfig({ localThreads: n })}
+                        >
+                          {n}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card>
+                <CardHeader className="pb-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <CardTitle className="flex items-center gap-1.5 text-[13px]">
+                      <Cloud className="h-4 w-4 text-ink" />
+                      SenseVoice HTTP API 配置
+                    </CardTitle>
+                    <Badge variant={voiceStatus?.hasApiKey ? "success" : "outline"}>
+                      {voiceStatus?.hasApiKey ? "API Key 已配置" : "未配置 Key"}
+                    </Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(Object.keys(VOICE_API_PRESET_DEFAULTS) as VoiceApiPreset[]).map((preset) => (
+                      <Button
+                        key={preset}
+                        size="sm"
+                        variant={voiceStatus?.config.apiPreset === preset ? "default" : "secondary"}
+                        onClick={() => void handleApplyVoicePreset(preset)}
+                      >
+                        {VOICE_API_PRESET_DEFAULTS[preset].label}
+                      </Button>
+                    ))}
+                  </div>
+
+                  <p className="text-[11px] text-graphite">
+                    {VOICE_API_PRESET_DEFAULTS[voiceStatus?.config.apiPreset ?? "siliconflow"].hint}
+                  </p>
+
+                  <div className="space-y-1.5">
+                    <label className="font-medium text-ink">接口地址（Endpoint URL）</label>
+                    <Input
+                      value={voiceEndpoint}
+                      onChange={(e) => setVoiceEndpoint(e.target.value)}
+                      placeholder="https://api.siliconflow.cn/v1/audio/transcriptions"
+                    />
+                  </div>
+
+                  {voiceStatus?.config.apiPreset !== "funasr_fastapi" && (
+                    <div className="space-y-1.5">
+                      <label className="font-medium text-ink">模型名称（Model）</label>
+                      <Input
+                        value={voiceModel}
+                        onChange={(e) => setVoiceModel(e.target.value)}
+                        placeholder="FunAudioLLM/SenseVoiceSmall"
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="font-medium text-ink">
+                      API Key（{voiceStatus?.config.apiPreset === "siliconflow" ? "必填" : "可选，自建免鉴权可留空"} · 系统钥匙串加密）
+                    </label>
+                    <Input
+                      type="password"
+                      value={voiceApiKey}
+                      onChange={(e) => setVoiceApiKey(e.target.value)}
+                      placeholder={voiceStatus?.hasApiKey ? "已保存（输入新密钥可覆盖）" : "sk-..."}
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <Button size="sm" onClick={() => void handleSaveVoiceApi()} disabled={!voiceEndpoint.trim()}>
+                      <Check className="h-3.5 w-3.5" />
+                      保存 API 配置
+                    </Button>
+                    {voiceStatus?.hasApiKey && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-steel hover:text-destructive"
+                        onClick={async () => {
+                          await updateVoiceConfig({ apiKey: "" });
+                          setVoiceFeedback("已清除 SenseVoice API Key");
+                        }}
+                      >
+                        清除密钥
+                      </Button>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
           </TabsContent>
         </Tabs>
       </DialogContent>

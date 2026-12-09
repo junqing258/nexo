@@ -160,6 +160,25 @@ describe("useNexoStore stream event reducer", () => {
     expect(useNexoStore.getState().agents[0]!.waitingReason).toBe("waiting_for_fix");
     expect(useNexoStore.getState().agents[0]!.queueDepth).toBe(2);
 
+    store.applyStreamEvent({
+      type: "agent.context.updated",
+      teamId: "team-1",
+      agentId: "agent-dev",
+      contextUsage: { usedTokens: 51_200, windowTokens: 258_400, updatedAt: 999 },
+    });
+    expect(useNexoStore.getState().agents[0]!.contextUsage).toEqual({
+      usedTokens: 51_200,
+      windowTokens: 258_400,
+      updatedAt: 999,
+    });
+    store.applyStreamEvent({
+      type: "agent.context.updated",
+      teamId: "team-1",
+      agentId: "agent-dev",
+      contextUsage: null,
+    });
+    expect(useNexoStore.getState().agents[0]!.contextUsage).toBeNull();
+
     const task: Task = {
       id: "task-1",
       teamId: "team-1",
@@ -353,5 +372,48 @@ describe("useNexoStore stream event reducer", () => {
       detachedTeamIds: [],
     });
     expect(useNexoStore.getState().detachedTeamIds).toEqual([]);
+  });
+
+  it("updates voice model download progress on voice.download.progress stream events", () => {
+    useNexoStore.setState({
+      voiceStatus: {
+        config: {
+          mode: "local",
+          language: "auto",
+          useItn: true,
+          autoSend: false,
+          inputDeviceId: null,
+          localModelDir: null,
+          localThreads: 2,
+          modelSource: "github",
+          apiPreset: "siliconflow",
+          apiEndpoint: "https://api.siliconflow.cn/v1/audio/transcriptions",
+          apiModel: "FunAudioLLM/SenseVoiceSmall",
+        },
+        defaultModelDir: "/tmp/models/sensevoice",
+        resolvedModelDir: "/tmp/models/sensevoice",
+        localModelReady: false,
+        localModelFile: null,
+        localRuntimeAvailable: true,
+        hasApiKey: false,
+        ready: false,
+        download: { status: "idle", percent: 0, downloadedBytes: 0, totalBytes: 0 },
+      },
+    });
+
+    const store = useNexoStore.getState();
+    store.applyStreamEvent({
+      type: "voice.download.progress",
+      progress: {
+        status: "downloading",
+        percent: 42,
+        downloadedBytes: 42_000_000,
+        totalBytes: 100_000_000,
+        message: "正在下载模型...",
+      },
+    });
+
+    expect(useNexoStore.getState().voiceStatus?.download.status).toBe("downloading");
+    expect(useNexoStore.getState().voiceStatus?.download.percent).toBe(42);
   });
 });

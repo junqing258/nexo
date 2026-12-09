@@ -64,8 +64,14 @@ export function App() {
   const totalTokens = metrics ? metrics.totalInputTokens + metrics.totalOutputTokens : 0;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"notifications" | "runtime" | "skills" | "voice">("notifications");
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [isDark, setIsDark] = useState<boolean>(resolveInitialDark);
+
+  const openSettingsAt = (tab: "notifications" | "runtime" | "skills" | "voice" = "notifications") => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  };
 
   useEffect(() => {
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -131,6 +137,75 @@ export function App() {
     };
   }, []);
 
+  const toolbarControls = (
+    <div className="titlebar-no-drag flex shrink-0 items-center gap-0.5">
+      {isDetached && metrics ? (
+        <div
+          data-testid="detached-window-metrics"
+          className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-hairline bg-card px-2.5 py-0.5 font-mono text-[10.5px] text-steel tabular-nums sm:flex"
+        >
+          <span>{metrics.totalRuns} 次唤醒</span>
+          <span className="text-hairline">·</span>
+          <span>{(totalTokens / 1000).toFixed(1)}k tok</span>
+          <span className="text-hairline">·</span>
+          <span className="font-medium text-ink">${metrics.totalCostUsd.toFixed(3)}</span>
+        </div>
+      ) : (
+        metrics && (
+          <span className="mr-1 hidden whitespace-nowrap font-mono text-[11px] tracking-[-0.02em] text-steel tabular-nums sm:inline">
+            {formatCompactTokens(totalTokens)}
+          </span>
+        )
+      )}
+
+      {pendingApprovals.length > 0 && (
+        <Button
+          size="sm"
+          variant="default"
+          className="h-7 px-2.5 text-xs"
+          onClick={() => setInspectorTab("approvals")}
+        >
+          待审批 ({pendingApprovals.length})
+        </Button>
+      )}
+
+      <button
+        type="button"
+        className="flex h-7 w-7 items-center justify-center rounded-full text-graphite transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+        title={isDark ? "切换浅色画布" : "切换深色画布"}
+        aria-label={isDark ? "切换浅色画布" : "切换深色画布"}
+        onClick={toggleTheme}
+      >
+        {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+      </button>
+
+      <button
+        type="button"
+        className="flex h-7 w-7 items-center justify-center rounded-full text-graphite transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+        title="通知与设置"
+        aria-label="通知与设置"
+        onClick={() => openSettingsAt("notifications")}
+      >
+        <Bell className="h-3.5 w-3.5" />
+      </button>
+
+      <button
+        type="button"
+        className={cn(
+          "flex h-7 w-7 items-center justify-center rounded-full transition-colors cursor-pointer",
+          inspectorOpen
+            ? "bg-primary text-primary-foreground"
+            : "text-graphite hover:bg-soft-cloud hover:text-ink"
+        )}
+        title="展开/收起详情抽屉"
+        aria-label="展开/收起详情抽屉"
+        onClick={() => setInspectorOpen(!inspectorOpen)}
+      >
+        <PanelRight className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+
   return (
     <div
       data-window-mode={isDetached ? "detached" : "main"}
@@ -142,8 +217,8 @@ export function App() {
           data-testid="team-sidebar"
           className="flex w-[248px] shrink-0 flex-col border-r border-hairline bg-surface-sidebar"
         >
-          {/* Integrated macOS Traffic-Light Drag Region */}
-          <div className="titlebar-drag flex h-11 shrink-0 items-center justify-end px-3" />
+          {/* Integrated macOS Traffic-Light Drag Region — aligned with top header row */}
+          <div className="titlebar-drag flex h-[var(--workbench-header-height)] shrink-0 items-center justify-end px-3" />
 
           {/* OpenAI Monochrome Brand Lockup */}
           <div className="flex items-center justify-between px-4 pb-3 pt-0.5">
@@ -248,7 +323,7 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => openSettingsAt("notifications")}
               className="group flex w-full items-center justify-between gap-2.5 rounded-full px-2 py-1.5 text-left transition-colors hover:bg-canvas/75 cursor-pointer"
             >
               <div className="flex min-w-0 items-center gap-2.5">
@@ -268,112 +343,21 @@ export function App() {
         </aside>
       )}
 
-      {/* Right Main Workspace Column */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-surface-chat">
-        {/* Seamless Minimal Top Bar */}
-        <header
-          className={cn(
-            "titlebar-drag flex h-11 shrink-0 items-center justify-between gap-3 bg-surface-titlebar px-6",
-            isDetached && "border-b border-hairline pl-20"
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
-            {isDetached && (
-              <>
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                  <NexoLogo variant="mono" className="h-3 w-3" />
-                </span>
-                <span className="shrink-0 text-[13px] font-semibold tracking-[-0.02em] text-ink">nexo</span>
-                <span className="text-xs text-ash">/</span>
-                <span className="truncate text-[13px] font-medium text-ink" data-testid="detached-window-title">
-                  {activeTeam?.name ?? "团队窗体"}
-                </span>
-                <Badge variant="outline" className="shrink-0 text-[10px]">
-                  独立窗体
-                </Badge>
-                <Badge variant="secondary" className="shrink-0 text-[10px]">
-                  {settingsStatus?.runtimeMode === "live" ? "Live SDK" : "Demo 演示"}
-                </Badge>
-              </>
-            )}
-          </div>
-
-          <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
-            {isDetached && metrics ? (
-              <div
-                data-testid="detached-window-metrics"
-                className="hidden items-center gap-2 rounded-full border border-hairline bg-card px-3 py-1 font-mono text-[11px] text-steel tabular-nums sm:flex"
-              >
-                <span>{metrics.totalRuns} 次唤醒</span>
-                <span className="text-hairline">·</span>
-                <span>{(totalTokens / 1000).toFixed(1)}k tok</span>
-                <span className="text-hairline">·</span>
-                <span className="font-medium text-ink">${metrics.totalCostUsd.toFixed(3)}</span>
-              </div>
-            ) : (
-              metrics && (
-                <span className="mr-1.5 hidden font-mono text-[12px] text-steel tabular-nums sm:inline">
-                  {formatCompactTokens(totalTokens)}
-                </span>
-              )
-            )}
-
-            {pendingApprovals.length > 0 && (
-              <Button
-                size="sm"
-                variant="default"
-                className="h-7 px-3 text-xs"
-                onClick={() => setInspectorTab("approvals")}
-              >
-                待审批 ({pendingApprovals.length})
-              </Button>
-            )}
-
-            <button
-              type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-graphite transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
-              title={isDark ? "切换浅色画布" : "切换深色画布"}
-              aria-label={isDark ? "切换浅色画布" : "切换深色画布"}
-              onClick={toggleTheme}
-            >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            <button
-              type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-graphite transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
-              title="通知与设置"
-              aria-label="通知与设置"
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Bell className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              className={cn(
-                "flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer",
-                inspectorOpen
-                  ? "bg-primary text-primary-foreground"
-                  : "text-graphite hover:bg-soft-cloud hover:text-ink"
-              )}
-              title="展开/收起详情抽屉"
-              aria-label="展开/收起详情抽屉"
-              onClick={() => setInspectorOpen(!inspectorOpen)}
-            >
-              <PanelRight className="h-4 w-4" />
-            </button>
-          </div>
-        </header>
-
-        {/* Center Chat Workspace + Optional Right Inspector */}
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <ChatPanel />
-          <InspectorDrawer />
-        </div>
+      {/* Center Chat Workspace + Optional Right Inspector — full-height columns with aligned top header divider */}
+      <div className="flex min-w-0 flex-1 overflow-hidden bg-surface-chat">
+        <ChatPanel
+          headerActions={!inspectorOpen ? toolbarControls : undefined}
+          onOpenVoiceSettings={() => openSettingsAt("voice")}
+        />
+        <InspectorDrawer headerActions={toolbarControls} />
       </div>
 
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        activeTab={settingsTab}
+        onActiveTabChange={setSettingsTab}
+      />
       {!isDetached && <CreateTeamDialog open={createTeamOpen} onOpenChange={setCreateTeamOpen} />}
     </div>
   );

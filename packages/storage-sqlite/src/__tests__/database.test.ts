@@ -294,4 +294,53 @@ describe("@nexo/storage-sqlite NexoDatabase", () => {
     expect(() => db.deleteAgent("non-existent")).toThrow();
     db.close();
   });
+
+  it("persists agent context usage, clears it on session reset or runtime switch, and records run snapshots", () => {
+    const db = new NexoDatabase(":memory:");
+    const team = db.createTeam({ name: "Context Team", repoPath: "/tmp/repo" });
+    const dev = db.createAgent(team.id, {
+      name: "研发工程师",
+      role: "developer",
+      systemPrompt: "dev",
+      runtime: "codex",
+    });
+
+    expect(dev.contextUsage).toBeNull();
+
+    const updated = db.updateAgentContextUsage(dev.id, {
+      usedTokens: 48_000,
+      windowTokens: 258_400,
+      updatedAt: 123456,
+    });
+    expect(updated.contextUsage).toEqual({
+      usedTokens: 48_000,
+      windowTokens: 258_400,
+      updatedAt: 123456,
+    });
+
+    const run = db.createExecutionRun({ teamId: team.id, agentId: dev.id, runtime: "codex" });
+    db.finishExecutionRun(run.id, {
+      status: "completed",
+      inputTokens: 120_000,
+      outputTokens: 1_500,
+      contextUsedTokens: 48_000,
+      contextWindowTokens: 258_400,
+      costUsd: 0.05,
+    });
+    const savedRun = db.getExecutionRun(run.id)!;
+    expect(savedRun.contextUsedTokens).toBe(48_000);
+    expect(savedRun.contextWindowTokens).toBe(258_400);
+
+    // Session reset clears context usage
+    const afterReset = db.updateAgentSession(dev.id, null);
+    expect(afterReset.contextUsage).toBeNull();
+
+    // Runtime switch also clears context usage
+    db.updateAgentContextUsage(dev.id, { usedTokens: 90_000, windowTokens: 258_400, updatedAt: 222 });
+    const switched = db.updateAgent(dev.id, { runtime: "claude" });
+    expect(switched.sessionId).toBeNull();
+    expect(switched.contextUsage).toBeNull();
+
+    db.close();
+  });
 });

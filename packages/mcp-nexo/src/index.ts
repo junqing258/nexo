@@ -56,13 +56,15 @@ export interface NexoToolHandlers {
 const TOOL_DEFINITIONS = [
   {
     name: "list_agents",
-    description: "List all agents in the current Nexo team along with their roles, runtimes, and statuses.",
+    description:
+      "List all agents in the current Nexo team along with their roles, runtimes, statuses, and context window usage.",
     inputSchema: { type: "object", properties: {}, required: [] },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "get_agent_status",
-    description: "Get the current status, waiting reason, and queue depth of a specific agent.",
+    description:
+      "Get the current status, waiting reason, queue depth, and context window usage of a specific agent.",
     inputSchema: {
       type: "object",
       properties: { agentId: { type: "string" } },

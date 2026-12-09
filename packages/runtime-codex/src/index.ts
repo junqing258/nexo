@@ -1,5 +1,7 @@
+import { estimateModelContextWindow } from "@nexo/shared";
 import {
   buildSkillsPromptSection,
+  readCodexSessionContextUsage,
   type AgentRuntimeAdapter,
   type RuntimeEvent,
   type RuntimeExecutionInput,
@@ -74,9 +76,11 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
     { resolve: (decision: { approved: boolean; note?: string }) => void }
   >();
   private readonly sdkFactory?: CodexSdkFactory;
+  private readonly sessionHomeDir?: string;
 
-  constructor(opts?: { sdkFactory?: CodexSdkFactory }) {
+  constructor(opts?: { sdkFactory?: CodexSdkFactory; sessionHomeDir?: string }) {
     this.sdkFactory = opts?.sdkFactory;
+    this.sessionHomeDir = opts?.sessionHomeDir;
   }
 
   async *execute(input: RuntimeExecutionInput): AsyncIterable<RuntimeEvent> {
@@ -237,9 +241,25 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
           }
         } else if (type === "turn.completed") {
           const usage = (rawEvent.usage ?? {}) as Record<string, unknown>;
-          inputTokens += Number(usage.input_tokens ?? 0);
-          outputTokens += Number(usage.output_tokens ?? 0);
-          yield { type: "usage_report", inputTokens, outputTokens };
+          const turnInput = Number(usage.input_tokens ?? 0);
+          const turnOutput = Number(usage.output_tokens ?? 0);
+          inputTokens += turnInput;
+          outputTokens += turnOutput;
+
+          const sessionContext = readCodexSessionContextUsage(
+            resolvedSessionId || thread.id || "",
+            this.sessionHomeDir ? { homeDir: this.sessionHomeDir } : undefined
+          );
+          const contextUsedTokens = sessionContext?.usedTokens ?? turnInput + turnOutput;
+          const contextWindowTokens =
+            sessionContext?.windowTokens ?? estimateModelContextWindow("codex", input.model);
+
+          yield {
+            type: "usage_report",
+            inputTokens,
+            outputTokens,
+            ...(contextUsedTokens > 0 ? { contextUsedTokens, contextWindowTokens } : {}),
+          };
         } else if (type === "turn.failed" || type === "error") {
           yield {
             type: "failed",

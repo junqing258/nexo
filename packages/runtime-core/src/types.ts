@@ -40,7 +40,14 @@ export type RuntimeEvent =
       title: string;
       payload: Record<string, unknown>;
     }
-  | { type: "usage_report"; inputTokens: number; outputTokens: number; costUsd?: number }
+  | {
+      type: "usage_report";
+      inputTokens: number;
+      outputTokens: number;
+      costUsd?: number;
+      contextUsedTokens?: number;
+      contextWindowTokens?: number;
+    }
   | { type: "completed"; finalText: string; sessionId: string }
   | { type: "failed"; code: string; message: string; recoverable: boolean };
 

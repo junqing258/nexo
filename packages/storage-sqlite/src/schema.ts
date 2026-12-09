@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS agents (
   allow_native_subagents INTEGER NOT NULL DEFAULT 0,
   skills_json          TEXT NOT NULL DEFAULT '[]',
   budget_config_json   TEXT NOT NULL DEFAULT '{"maxTokensPerTask":200000,"maxTurnsPerTask":30,"timeoutSeconds":600}',
+  context_used_tokens  INTEGER NULL,
+  context_window_tokens INTEGER NULL,
+  context_updated_at   INTEGER NULL,
   created_at           INTEGER NOT NULL,
   updated_at           INTEGER NOT NULL,
   UNIQUE (team_id, name)
@@ -112,6 +115,8 @@ CREATE TABLE IF NOT EXISTS execution_runs (
   status               TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed', 'cancelled', 'timeout')),
   input_tokens         INTEGER NOT NULL DEFAULT 0,
   output_tokens        INTEGER NOT NULL DEFAULT 0,
+  context_used_tokens  INTEGER NULL,
+  context_window_tokens INTEGER NULL,
   cost_usd             REAL NOT NULL DEFAULT 0,
   duration_ms          INTEGER NULL,
   error_summary        TEXT NULL,

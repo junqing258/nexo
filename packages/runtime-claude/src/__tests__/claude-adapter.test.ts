@@ -150,4 +150,84 @@ describe("@nexo/runtime-claude ClaudeRuntimeAdapter", () => {
       outputSummary: "removed ./tmp-cache",
     });
   });
+
+  it("extracts main-loop context usage (including cache tokens) and modelUsage.contextWindow while ignoring subagents", async () => {
+    const adapter = new ClaudeRuntimeAdapter({
+      queryLoader: async () => () =>
+        (async function* () {
+          yield {
+            type: "system",
+            session_id: "33333333-3333-3333-3333-333333333333",
+            model: "claude-sonnet-4-6",
+          };
+          // Main loop turn 1
+          yield {
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: {
+              model: "claude-sonnet-4-6",
+              usage: {
+                input_tokens: 120,
+                cache_creation_input_tokens: 4000,
+                cache_read_input_tokens: 20000,
+                output_tokens: 380,
+              },
+              content: [{ type: "text", text: "Checking..." }],
+            },
+          };
+          // Subagent sidechain turn (must NOT overwrite main loop context occupancy)
+          yield {
+            type: "assistant",
+            parent_tool_use_id: "toolu_subagent_1",
+            message: {
+              model: "claude-haiku-4-5",
+              usage: {
+                input_tokens: 99000,
+                cache_read_input_tokens: 90000,
+                output_tokens: 500,
+              },
+              content: [{ type: "text", text: "Subagent note" }],
+            },
+          };
+          yield {
+            type: "result",
+            session_id: "33333333-3333-3333-3333-333333333333",
+            total_cost_usd: 0.042,
+            usage: {
+              input_tokens: 150,
+              cache_creation_input_tokens: 4000,
+              cache_read_input_tokens: 20000,
+              output_tokens: 380,
+            },
+            modelUsage: {
+              "claude-sonnet-4-6": {
+                inputTokens: 150,
+                outputTokens: 380,
+                cacheReadInputTokens: 20000,
+                cacheCreationInputTokens: 4000,
+                contextWindow: 1_000_000,
+              },
+            },
+            result: "All done.",
+          };
+        })(),
+    });
+
+    const events: RuntimeEvent[] = [];
+    for await (const ev of adapter.execute(makeInput())) {
+      events.push(ev);
+    }
+
+    const usageEvents = events.filter((e) => e.type === "usage_report");
+    expect(usageEvents.length).toBeGreaterThanOrEqual(2);
+    const finalUsage = usageEvents.at(-1)!;
+    expect(finalUsage).toMatchObject({
+      type: "usage_report",
+      inputTokens: 24150,
+      outputTokens: 380,
+      costUsd: 0.042,
+      contextUsedTokens: 24500, // 120 + 4000 + 20000 + 380 from main loop, ignoring subagent
+      contextWindowTokens: 1_000_000,
+    });
+  });
 });

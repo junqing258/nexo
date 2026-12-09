@@ -19,6 +19,8 @@ import type {
   TeamMetricsSummary,
   UpdateAgentInput,
   UpdateTeamInput,
+  VoiceConfig,
+  VoiceStatus,
 } from "@nexo/shared";
 
 export interface StreamingDraft {
@@ -55,6 +57,7 @@ interface NexoStore {
   inspectorTab: "tasks" | "diff" | "memory" | "approvals" | "logs";
   settingsStatus: SettingsStatus | null;
   ccSwitchStatus: CcSwitchStatus | null;
+  voiceStatus: VoiceStatus | null;
   skills: SkillDefinition[];
   slashCommands: SlashCommandDefinition[];
   notificationChannels: NotificationChannel[];
@@ -67,6 +70,8 @@ interface NexoStore {
   dockTeamToMainWindow: (teamId: string) => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshCcSwitch: () => Promise<void>;
+  refreshVoiceStatus: () => Promise<void>;
+  updateVoiceConfig: (patch: Partial<VoiceConfig> & { apiKey?: string }) => Promise<VoiceStatus | null>;
   refreshSkills: (teamId?: string) => Promise<void>;
   refreshSlashCommands: (teamId?: string) => Promise<void>;
   createAgent: (teamId: string, input: CreateAgentInput) => Promise<Agent>;
@@ -108,6 +113,7 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   inspectorTab: "tasks",
   settingsStatus: null,
   ccSwitchStatus: null,
+  voiceStatus: null,
   skills: [],
   slashCommands: [],
   notificationChannels: [],
@@ -118,16 +124,32 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
     if (opts?.windowMode) {
       set({ windowMode: opts.windowMode });
     }
-    const [teams, settingsStatus, ccSwitchStatus, notificationChannels, notificationLogs, detachedTeamIds] =
-      await Promise.all([
-        window.nexo.team.list(),
-        window.nexo.settings.getStatus(),
-        window.nexo.providers.getCcSwitchStatus(),
-        window.nexo.notifications.listChannels(),
-        window.nexo.notifications.listLogs(30),
-        window.nexo.team?.listDetachedWindows ? window.nexo.team.listDetachedWindows() : Promise.resolve([]),
-      ]);
-    set({ teams, settingsStatus, ccSwitchStatus, notificationChannels, notificationLogs, detachedTeamIds });
+    const [
+      teams,
+      settingsStatus,
+      ccSwitchStatus,
+      voiceStatus,
+      notificationChannels,
+      notificationLogs,
+      detachedTeamIds,
+    ] = await Promise.all([
+      window.nexo.team.list(),
+      window.nexo.settings.getStatus(),
+      window.nexo.providers.getCcSwitchStatus(),
+      window.nexo.voice?.getStatus ? window.nexo.voice.getStatus() : Promise.resolve(null),
+      window.nexo.notifications.listChannels(),
+      window.nexo.notifications.listLogs(30),
+      window.nexo.team?.listDetachedWindows ? window.nexo.team.listDetachedWindows() : Promise.resolve([]),
+    ]);
+    set({
+      teams,
+      settingsStatus,
+      ccSwitchStatus,
+      voiceStatus,
+      notificationChannels,
+      notificationLogs,
+      detachedTeamIds,
+    });
 
     const targetTeamId =
       (initialTeamId && teams.some((t) => t.id === initialTeamId) ? initialTeamId : teams[0]?.id) ?? null;
@@ -169,16 +191,30 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   },
 
   refreshSettings: async () => {
-    const [settingsStatus, ccSwitchStatus] = await Promise.all([
+    const [settingsStatus, ccSwitchStatus, voiceStatus] = await Promise.all([
       window.nexo.settings.getStatus(),
       window.nexo.providers.getCcSwitchStatus(),
+      window.nexo.voice?.getStatus ? window.nexo.voice.getStatus() : Promise.resolve(get().voiceStatus),
     ]);
-    set({ settingsStatus, ccSwitchStatus });
+    set({ settingsStatus, ccSwitchStatus, voiceStatus });
   },
 
   refreshCcSwitch: async () => {
     const ccSwitchStatus = await window.nexo.providers.getCcSwitchStatus();
     set({ ccSwitchStatus });
+  },
+
+  refreshVoiceStatus: async () => {
+    if (!window.nexo.voice?.getStatus) return;
+    const voiceStatus = await window.nexo.voice.getStatus();
+    set({ voiceStatus });
+  },
+
+  updateVoiceConfig: async (patch) => {
+    if (!window.nexo.voice?.updateConfig) return null;
+    const voiceStatus = await window.nexo.voice.updateConfig(patch);
+    set({ voiceStatus });
+    return voiceStatus;
   },
 
   refreshSkills: async (teamId) => {
@@ -345,6 +381,22 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
       return;
     }
 
+    if (event.type === "voice.download.progress") {
+      const prev = state.voiceStatus;
+      if (prev) {
+        set({
+          voiceStatus: {
+            ...prev,
+            download: event.progress,
+          },
+        });
+      }
+      if (event.progress.status === "completed") {
+        void get().refreshVoiceStatus();
+      }
+      return;
+    }
+
     if (event.type === "teams.changed") {
       set({ teams: event.teams });
       if (state.windowMode === "main" && event.deletedTeamId && state.activeTeamId === event.deletedTeamId) {
@@ -480,6 +532,20 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
             : a
         ),
         streamingByAgent: nextStreaming,
+      });
+      return;
+    }
+
+    if (event.type === "agent.context.updated") {
+      set({
+        agents: state.agents.map((a) =>
+          a.id === event.agentId
+            ? {
+                ...a,
+                contextUsage: event.contextUsage,
+              }
+            : a
+        ),
       });
       return;
     }

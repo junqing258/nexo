@@ -12,7 +12,9 @@ import {
   Notification,
   powerMonitor,
   safeStorage,
+  session,
   shell,
+  systemPreferences,
 } from "electron";
 import type {
   CreateAgentInput,
@@ -24,6 +26,9 @@ import type {
   UpdateTeamInput,
   UpsertNotificationChannelInput,
   UpsertSkillInput,
+  VoiceConfig,
+  VoiceModelSource,
+  VoiceTranscribeInput,
 } from "@nexo/shared";
 import { CcSwitchProviderReader } from "@nexo/provider-ccswitch";
 import {
@@ -39,6 +44,7 @@ import { GitWorktreeManager } from "@nexo/workspace-git";
 import { AgentManager } from "../engine/agent-manager.js";
 import { NotificationDispatcher } from "./notifications.js";
 import { SecretStore } from "./secrets.js";
+import { SenseVoiceService } from "./voice.js";
 import {
   WindowManager,
   type CreateManagedWindowOptions,
@@ -57,6 +63,7 @@ let ccSwitch: CcSwitchProviderReader;
 let gitManager: GitWorktreeManager;
 let agentManager: AgentManager;
 let notifier: NotificationDispatcher;
+let voiceService: SenseVoiceService;
 
 function resolveAppIconPath(): string | undefined {
   const candidates = [
@@ -96,6 +103,7 @@ function createBrowserWindow(opts: CreateManagedWindowOptions): ManagedWindow {
     backgroundColor: getWindowBackgroundColor(),
     ...(iconPath ? { icon: iconPath } : {}),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    ...(process.platform === "darwin" ? { trafficLightPosition: { x: 16, y: 20 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.cjs"),
       contextIsolation: true,
@@ -372,6 +380,41 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle("nexo:notifications:testChannel", (_e, channelId: string) => notifier.testChannel(channelId));
   ipcMain.handle("nexo:notifications:listLogs", (_e, limit?: number) => db.listNotificationLogs(limit));
+
+  ipcMain.handle("nexo:voice:getStatus", () => voiceService.getStatus());
+  ipcMain.handle("nexo:voice:updateConfig", (_e, patch: Partial<VoiceConfig> & { apiKey?: string }) =>
+    voiceService.updateConfig(patch)
+  );
+  ipcMain.handle("nexo:voice:pickModelDir", async () => {
+    const res = await dialog.showOpenDialog({
+      properties: ["openDirectory"],
+      title: "选择 SenseVoice ONNX 模型目录（需包含 model.int8.onnx 或 model.onnx 及 tokens.txt）",
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0] ?? null;
+  });
+  ipcMain.handle("nexo:voice:downloadModel", (_e, opts?: { source?: VoiceModelSource }) =>
+    voiceService.downloadModel(opts)
+  );
+  ipcMain.handle("nexo:voice:cancelDownload", () => {
+    voiceService.cancelDownload();
+  });
+  ipcMain.handle("nexo:voice:transcribe", (_e, input: VoiceTranscribeInput) =>
+    voiceService.transcribe(input)
+  );
+  ipcMain.handle("nexo:voice:testConnection", () => voiceService.testConnection());
+  ipcMain.handle("nexo:voice:requestMicPermission", async () => {
+    if (process.platform === "darwin") {
+      const current = systemPreferences.getMediaAccessStatus("microphone");
+      if (current === "granted") {
+        return { granted: true, status: current };
+      }
+      const granted = await systemPreferences.askForMediaAccess("microphone");
+      const nextStatus = systemPreferences.getMediaAccessStatus("microphone");
+      return { granted, status: nextStatus };
+    }
+    return { granted: true, status: "granted" };
+  });
 }
 
 async function bootstrap(): Promise<void> {
@@ -382,6 +425,13 @@ async function bootstrap(): Promise<void> {
 
   db = new NexoDatabase(DB_PATH);
   secrets = new SecretStore(SECRETS_PATH, safeStorage);
+  voiceService = new SenseVoiceService({
+    dataDir: DATA_DIR,
+    secrets,
+    onDownloadProgress: (progress) => {
+      broadcastEvent({ type: "voice.download.progress", progress });
+    },
+  });
   ccSwitch = new CcSwitchProviderReader();
   gitManager = new GitWorktreeManager(WORKSPACES_DIR);
 
@@ -452,6 +502,19 @@ async function bootstrap(): Promise<void> {
 }
 
 app.whenReady().then(() => {
+  const allowedPermissions = new Set([
+    "media",
+    "notifications",
+    "clipboard-read",
+    "clipboard-sanitized-write",
+  ]);
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) =>
+    allowedPermissions.has(permission)
+  );
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(allowedPermissions.has(permission));
+  });
+
   nativeTheme.themeSource = "system";
   nativeTheme.on("updated", () => {
     const bg = getWindowBackgroundColor();
@@ -482,6 +545,7 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  voiceService?.cancelDownload();
   void agentManager?.stop();
   db?.close();
 });

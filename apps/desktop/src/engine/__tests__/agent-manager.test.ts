@@ -230,11 +230,19 @@ describe("End-to-End Heterogeneous Multi-Agent Workflow", () => {
     await manager.start();
 
     const seenWaitingForFix: boolean[] = [];
+    const seenContextUpdates: Array<{ agentId: string; usedTokens: number; windowTokens: number }> = [];
     const notifications: string[] = [];
 
     manager.on("stream", (ev: EngineStreamEvent) => {
       if (ev.type === "agent.status.updated" && ev.waitingReason === "waiting_for_fix") {
         seenWaitingForFix.push(true);
+      }
+      if (ev.type === "agent.context.updated" && ev.contextUsage) {
+        seenContextUpdates.push({
+          agentId: ev.agentId,
+          usedTokens: ev.contextUsage.usedTokens,
+          windowTokens: ev.contextUsage.windowTokens,
+        });
       }
     });
     manager.on("notify", (ev: { eventType: string }) => {
@@ -275,6 +283,8 @@ describe("End-to-End Heterogeneous Multi-Agent Workflow", () => {
       expect(seenWaitingForFix.length).toBeGreaterThan(0);
       expect(memories.some((m) => m.category === "architecture_decision")).toBe(true);
       expect(finalAgents.every((a) => a.status === "idle")).toBe(true);
+      expect(seenContextUpdates.length).toBeGreaterThan(0);
+      expect(finalAgents.every((a) => (a.contextUsage?.usedTokens ?? 0) > 0)).toBe(true);
       expect(notifications).toContain("task_completed");
     } finally {
       await manager.stop();
@@ -353,9 +363,22 @@ describe("Slash Commands Execution & Routing", () => {
       await manager.handleHumanMessage(snap.team.id, "/reset --all");
       expect(db.getAgent(dev.id)?.sessionId).toBeNull();
 
-      // 4. Builtin /status, /cost, /memory
+      // 4. Builtin /status, /cost, /memory (including context capacity display + /reset clear)
+      db.updateAgentContextUsage(dev.id, {
+        usedTokens: 170_000,
+        windowTokens: 200_000,
+        updatedAt: Date.now(),
+      });
       await manager.handleHumanMessage(snap.team.id, "/status");
-      expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("团队状态");
+      const statusContent = db.listMessages(snap.team.id).at(-1)?.content ?? "";
+      expect(statusContent).toContain("团队状态");
+      expect(statusContent).toContain("上下文容量");
+      expect(statusContent).toContain("170k / 200k (85%)");
+      expect(statusContent).toContain("/reset");
+
+      await manager.handleHumanMessage(snap.team.id, `/reset @${dev.name}`);
+      expect(db.getAgent(dev.id)?.contextUsage).toBeNull();
+
       await manager.handleHumanMessage(snap.team.id, "/cost");
       expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("团队用量与费用");
       db.writeMemory({

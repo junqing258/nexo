@@ -12,7 +12,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { RunLogDetail } from "@nexo/shared";
+import {
+  estimateModelContextWindow,
+  formatCompactTokens,
+  getContextUsagePercent,
+  type RunLogDetail,
+} from "@nexo/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,7 +28,7 @@ import { formatIpcError, getAgentVisualIdentity } from "@/lib/agentTheme";
 import { cn } from "@/lib/utils";
 import { useNexoStore } from "@/stores/useNexoStore";
 
-export function InspectorDrawer() {
+export function InspectorDrawer({ headerActions }: { headerActions?: React.ReactNode }) {
   const {
     agents,
     tasks,
@@ -94,17 +99,24 @@ export function InspectorDrawer() {
 
   return (
     <aside className="flex h-full w-[440px] shrink-0 flex-col border-l border-hairline bg-surface-panel">
-      <div className="flex items-center justify-between border-b border-hairline bg-surface-panel px-5 py-3.5">
-        <span className="text-[13px] font-semibold tracking-[-0.01em] text-ink">工作区详情</span>
-        <button
-          type="button"
-          className="flex h-7 w-7 items-center justify-center rounded-full text-steel transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
-          onClick={() => setInspectorOpen(false)}
-          aria-label="关闭详情抽屉"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      <header
+        data-testid="inspector-panel-header"
+        className="titlebar-drag flex h-[var(--workbench-header-height)] shrink-0 items-center justify-between gap-2 border-b border-hairline bg-surface-titlebar px-4"
+      >
+        <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-ink">工作区详情</span>
+        {headerActions ? (
+          headerActions
+        ) : (
+          <button
+            type="button"
+            className="titlebar-no-drag flex h-7 w-7 items-center justify-center rounded-full text-steel transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+            onClick={() => setInspectorOpen(false)}
+            aria-label="关闭详情抽屉"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </header>
 
       <Tabs
         value={inspectorTab}
@@ -209,6 +221,50 @@ export function InspectorDrawer() {
                         分支：{diffState?.branch ?? selectedAgent.worktreeBranch ?? "main"}
                       </div>
                     </div>
+
+                    {(() => {
+                      const usage = selectedAgent.contextUsage ?? null;
+                      const pct = getContextUsagePercent(usage);
+                      const fallbackWindow = estimateModelContextWindow(
+                        selectedAgent.runtime,
+                        selectedAgent.model
+                      );
+                      const barColor =
+                        pct !== null && pct >= 85
+                          ? "bg-destructive"
+                          : pct !== null && pct >= 70
+                            ? "bg-amber-500"
+                            : "bg-ink/70";
+                      const pctTextColor =
+                        pct !== null && pct >= 85
+                          ? "text-destructive"
+                          : pct !== null && pct >= 70
+                            ? "text-amber-600"
+                            : "text-ink";
+                      return (
+                        <div className="space-y-1.5 rounded-[6px] bg-soft-cloud p-3 text-[11px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-ink">上下文容量</span>
+                            <span className={cn("font-mono tabular-nums", pctTextColor)}>
+                              {usage && pct !== null
+                                ? `${formatCompactTokens(usage.usedTokens)} / ${formatCompactTokens(usage.windowTokens)} (${pct}%)`
+                                : `新会话 · 0 / ${formatCompactTokens(fallbackWindow)}`}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-hairline">
+                            <div
+                              className={cn("h-full rounded-full transition-all duration-300", barColor)}
+                              style={{ width: `${pct !== null ? Math.max(2, pct) : 0}%` }}
+                            />
+                          </div>
+                          {pct !== null && pct >= 80 && (
+                            <p className="text-[10px] leading-snug text-destructive">
+                              上下文占用较高，建议点击下方「重置会话」或发送 `/reset` 清理历史上下文。
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     <div className="space-y-1.5">
                       <label className="text-xs font-medium text-ink">
@@ -542,6 +598,21 @@ export function InspectorDrawer() {
                             {(run.inputTokens / 1000).toFixed(1)}k in / {(run.outputTokens / 1000).toFixed(1)}k out
                           </span>
                         </div>
+
+                        {run.contextUsedTokens && run.contextWindowTokens ? (
+                          <div className="flex items-center justify-between gap-1 font-mono text-[10px] text-graphite tabular-nums">
+                            <span>上下文快照</span>
+                            <span>
+                              {formatCompactTokens(run.contextUsedTokens)} /{" "}
+                              {formatCompactTokens(run.contextWindowTokens)} (
+                              {getContextUsagePercent({
+                                usedTokens: run.contextUsedTokens,
+                                windowTokens: run.contextWindowTokens,
+                              })}
+                              %)
+                            </span>
+                          </div>
+                        ) : null}
 
                         {run.runtimeSessionId && (
                           <div className="truncate font-mono text-[10px] text-graphite">

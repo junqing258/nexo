@@ -267,3 +267,54 @@ export function parseRuntimeSessionLog(
 
   return entries.length > limit ? entries.slice(-limit) : entries;
 }
+
+/**
+ * Read the latest authoritative per-turn context usage and model context window
+ * from a Codex CLI session JSONL file (`event_msg` -> `token_count`).
+ */
+export function readCodexSessionContextUsage(
+  sessionId: string | null | undefined,
+  opts?: { homeDir?: string }
+): { usedTokens: number; windowTokens: number } | null {
+  const filePath = findRuntimeSessionLogFile("codex", sessionId, opts);
+  if (!filePath || !fs.existsSync(filePath)) return null;
+
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+
+  const lines = raw.split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]?.trim();
+    if (!line) continue;
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (row.type !== "event_msg") continue;
+    const payload = row.payload as Record<string, unknown> | undefined;
+    if (!payload || payload.type !== "token_count") continue;
+    const info = payload.info as Record<string, unknown> | undefined;
+    if (!info || typeof info !== "object") continue;
+
+    const windowTokens = Number(info.model_context_window ?? 0);
+    const lastUsage = info.last_token_usage as Record<string, unknown> | undefined;
+    if (!lastUsage || typeof lastUsage !== "object" || !Number.isFinite(windowTokens) || windowTokens <= 0) {
+      continue;
+    }
+
+    const totalTokens = Number(lastUsage.total_tokens ?? 0);
+    const fallbackSum = Number(lastUsage.input_tokens ?? 0) + Number(lastUsage.output_tokens ?? 0);
+    const usedTokens = totalTokens > 0 ? totalTokens : fallbackSum;
+    if (Number.isFinite(usedTokens) && usedTokens > 0) {
+      return { usedTokens, windowTokens };
+    }
+  }
+
+  return null;
+}

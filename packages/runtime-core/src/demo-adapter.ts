@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { RuntimeKind } from "@nexo/shared";
+import { estimateModelContextWindow, type RuntimeKind } from "@nexo/shared";
 import type { AgentRuntimeAdapter, RuntimeEvent, RuntimeExecutionInput } from "./types.js";
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -48,6 +48,7 @@ export class DemoRuntimeAdapter implements AgentRuntimeAdapter {
     { resolve: (decision: { approved: boolean; note?: string }) => void }
   >();
   private readonly abortControllers = new Map<string, AbortController>();
+  private readonly sessionContextTokens = new Map<string, number>();
 
   constructor(kind: RuntimeKind) {
     this.kind = kind;
@@ -287,11 +288,22 @@ export class DemoRuntimeAdapter implements AgentRuntimeAdapter {
         }
       }
 
+      const runInputTokens = 1200 + Math.floor(Math.random() * 600);
+      const runOutputTokens = 320 + Math.floor(Math.random() * 240);
+      const contextWindowTokens = estimateModelContextWindow(this.kind, input.model);
+      const nextContextTokens = Math.min(
+        contextWindowTokens,
+        (this.sessionContextTokens.get(sessionId) ?? 0) + runInputTokens + runOutputTokens
+      );
+      this.sessionContextTokens.set(sessionId, nextContextTokens);
+
       yield {
         type: "usage_report",
-        inputTokens: 1200 + Math.floor(Math.random() * 600),
-        outputTokens: 320 + Math.floor(Math.random() * 240),
+        inputTokens: runInputTokens,
+        outputTokens: runOutputTokens,
         costUsd: 0.008,
+        contextUsedTokens: nextContextTokens,
+        contextWindowTokens,
       };
       yield { type: "completed", finalText, sessionId };
     } catch (err) {

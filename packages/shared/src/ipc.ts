@@ -1,6 +1,7 @@
 import type {
   AccessMode,
   Agent,
+  AgentContextUsage,
   AgentStatus,
   ApprovalRequest,
   CcSwitchStatus,
@@ -21,6 +22,12 @@ import type {
   Team,
   TeamBudgetPolicy,
   TeamMetricsSummary,
+  VoiceConfig,
+  VoiceModelDownloadProgress,
+  VoiceModelSource,
+  VoiceStatus,
+  VoiceTranscribeInput,
+  VoiceTranscribeResult,
   WaitingReason,
 } from "./types.js";
 
@@ -119,6 +126,12 @@ export type EngineStreamEvent =
       queueDepth: number;
       activeTaskId: string | null;
     }
+  | {
+      type: "agent.context.updated";
+      teamId: string;
+      agentId: string;
+      contextUsage: AgentContextUsage | null;
+    }
   | { type: "task.updated"; teamId: string; task: Task }
   | { type: "approval.requested"; teamId: string; approval: ApprovalRequest }
   | { type: "approval.resolved"; teamId: string; approval: ApprovalRequest }
@@ -143,6 +156,10 @@ export type EngineStreamEvent =
   | {
       type: "window.detached.changed";
       detachedTeamIds: string[];
+    }
+  | {
+      type: "voice.download.progress";
+      progress: VoiceModelDownloadProgress;
     };
 
 export interface NexoDesktopApi {
@@ -229,6 +246,16 @@ export interface NexoDesktopApi {
     deleteChannel(channelId: string): Promise<void>;
     testChannel(channelId: string): Promise<{ ok: boolean; error?: string }>;
     listLogs(limit?: number): Promise<NotificationLog[]>;
+  };
+  voice: {
+    getStatus(): Promise<VoiceStatus>;
+    updateConfig(patch: Partial<VoiceConfig> & { apiKey?: string }): Promise<VoiceStatus>;
+    pickModelDir(): Promise<string | null>;
+    downloadModel(opts?: { source?: VoiceModelSource }): Promise<VoiceStatus>;
+    cancelDownload(): Promise<void>;
+    transcribe(input: VoiceTranscribeInput): Promise<VoiceTranscribeResult>;
+    testConnection(): Promise<{ ok: boolean; message: string }>;
+    requestMicPermission(): Promise<{ granted: boolean; status: string }>;
   };
   events: {
     subscribe(listener: (event: EngineStreamEvent) => void): () => void;

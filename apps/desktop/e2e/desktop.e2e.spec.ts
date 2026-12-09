@@ -59,12 +59,88 @@ test.describe("Nexo Electron Desktop E2E", () => {
     }
     await expect(floatingPanel.getByText("候命", { exact: true })).toHaveCount(4);
 
+    // No percentage text inside the floating status panel
+    await expect(floatingPanel).not.toContainText(/\d+%/);
+
+    // Hovering an agent row must not change row height, and all progress rings stay vertically aligned
+    const architectRow = floatingPanel.locator('[data-testid^="team-status-agent-row-"]', { hasText: "架构师" });
+    const beforeHoverBox = await architectRow.boundingBox();
+    await architectRow.hover();
+    const afterHoverBox = await architectRow.boundingBox();
+    expect(beforeHoverBox).not.toBeNull();
+    expect(afterHoverBox).not.toBeNull();
+    expect(Math.round(afterHoverBox!.height)).toBe(Math.round(beforeHoverBox!.height));
+
+    const ringCenters = await page.evaluate(() => {
+      const headerRing = document.querySelector('[data-testid="team-status-context-ring"]')?.getBoundingClientRect();
+      const rowRings = Array.from(document.querySelectorAll('[data-testid^="agent-context-usage-"] svg')).map((el) =>
+        el.getBoundingClientRect()
+      );
+      if (!headerRing || rowRings.length === 0) return null;
+      return {
+        headerCenterX: Math.round(headerRing.left + headerRing.width / 2),
+        rowCenterXs: rowRings.map((r) => Math.round(r.left + r.width / 2)),
+      };
+    });
+    expect(ringCenters).not.toBeNull();
+    for (const cx of ringCenters!.rowCenterXs) {
+      expect(Math.abs(cx - ringCenters!.headerCenterX)).toBeLessThanOrEqual(1);
+    }
+
     // Floating panel can collapse into a compact pill and expand back
     await page.getByRole("button", { name: "收起团队状态浮窗" }).click();
     await expect(page.getByRole("button", { name: "展开团队状态浮窗" })).toBeVisible();
     await expect(page.getByText("候命", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "展开团队状态浮窗" }).click();
     await expect(floatingPanel.getByText("候命", { exact: true })).toHaveCount(4);
+
+    // Floating bottom composer has ChatGPT-style split backdrop: upper half transparent, lower half opaque
+    const composerStyles = await page.evaluate(() => {
+      const backdrop = document.querySelector('[data-testid="chat-composer-backdrop"]');
+      const lowerMask = document.querySelector('[data-testid="chat-composer-lower-mask"]');
+      const card = document.querySelector('[data-testid="chat-composer-card"]');
+      if (!backdrop || !lowerMask || !card) return null;
+      const bs = getComputedStyle(backdrop);
+      const ms = getComputedStyle(lowerMask);
+      const cs = getComputedStyle(card);
+      const br = backdrop.getBoundingClientRect();
+      const mr = lowerMask.getBoundingClientRect();
+      return {
+        backdropBg: bs.backgroundColor,
+        backdropImg: bs.backgroundImage,
+        backdropPointerEvents: bs.pointerEvents,
+        maskBg: ms.backgroundColor,
+        maskPointerEvents: ms.pointerEvents,
+        maskStartsMidway: Math.round(mr.top - br.top) === Math.round(br.height / 2),
+        maskCoversBottom: Math.abs(mr.bottom - br.bottom) <= 1,
+        cardBg: cs.backgroundColor,
+        cardPointerEvents: cs.pointerEvents,
+      };
+    });
+    expect(composerStyles).not.toBeNull();
+    expect(composerStyles!.backdropBg).toBe("rgba(0, 0, 0, 0)");
+    expect(composerStyles!.backdropImg).toBe("none");
+    expect(composerStyles!.backdropPointerEvents).toBe("none");
+    expect(composerStyles!.maskBg).not.toBe("rgba(0, 0, 0, 0)");
+    expect(composerStyles!.maskPointerEvents).toBe("none");
+    expect(composerStyles!.maskStartsMidway).toBe(true);
+    expect(composerStyles!.maskCoversBottom).toBe(true);
+    expect(composerStyles!.cardBg).not.toBe("rgba(0, 0, 0, 0)");
+    expect(composerStyles!.cardPointerEvents).toBe("auto");
+
+    // Focused composer must not show blue focus ring, and send button must be circular without text
+    await page.locator("textarea").focus();
+    const focusedCardShadow = await page
+      .getByTestId("chat-composer-card")
+      .evaluate((el) => getComputedStyle(el).boxShadow);
+    expect(focusedCardShadow).not.toContain("59, 130, 246");
+
+    const sendButton = page.getByRole("button", { name: "发送" });
+    await expect(sendButton).toHaveText("");
+    const sendBox = await sendButton.boundingBox();
+    expect(sendBox).not.toBeNull();
+    expect(Math.round(sendBox!.width)).toBe(Math.round(sendBox!.height));
+
     expect(pageErrors).toEqual([]);
   });
 
@@ -89,14 +165,40 @@ test.describe("Nexo Electron Desktop E2E", () => {
 
     // All agents settle back to 候命
     await expect(page.getByText("候命", { exact: true })).toHaveCount(4, { timeout: 10_000 });
+
+    // Floating composer horizontally encloses message avatars & cards so nothing leaks past left/right edges
+    const timelineBox = await page.getByTestId("chat-timeline-content").boundingBox();
+    const composerBox = await page.getByTestId("chat-composer-card").boundingBox();
+    const headerRightDividerBox = await page.getByTestId("chat-header-right-divider").boundingBox();
+    expect(timelineBox).not.toBeNull();
+    expect(composerBox).not.toBeNull();
+    expect(headerRightDividerBox).not.toBeNull();
+    expect(composerBox!.x).toBeLessThanOrEqual(timelineBox!.x);
+    expect(composerBox!.x + composerBox!.width).toBeGreaterThanOrEqual(timelineBox!.x + timelineBox!.width);
+    // Top-right vertical divider stays aligned with the right border of the conversation column
+    expect(Math.abs(headerRightDividerBox!.x - (timelineBox!.x + timelineBox!.width - 1))).toBeLessThanOrEqual(1);
+
     expect(pageErrors).toEqual([]);
   });
 
   test("opens agent inspector drawer with provider binding, subagent switch, and shared memory", async () => {
     // Click 研发工程师 row in top-right floating status panel
-    await page.getByTestId("team-status-floating-panel").locator("div.group", { hasText: "研发工程师" }).click();
+    await page.getByTestId("team-status-floating-panel").getByText("研发工程师", { exact: true }).click();
 
     await expect(page.getByText("研发工程师 · Worktree")).toBeVisible();
+
+    // Top divider across chat pane and inspector pane must align to the exact pixel at y=0
+    const chatHeaderBox = await page.getByTestId("chat-panel-header").boundingBox();
+    const inspectorHeaderBox = await page.getByTestId("inspector-panel-header").boundingBox();
+    expect(chatHeaderBox).not.toBeNull();
+    expect(inspectorHeaderBox).not.toBeNull();
+    expect(Math.round(chatHeaderBox!.y)).toBe(0);
+    expect(Math.round(inspectorHeaderBox!.y)).toBe(0);
+    expect(Math.round(chatHeaderBox!.height)).toBe(Math.round(inspectorHeaderBox!.height));
+    expect(Math.round(chatHeaderBox!.y + chatHeaderBox!.height)).toBe(
+      Math.round(inspectorHeaderBox!.y + inspectorHeaderBox!.height)
+    );
+
     await expect(page.getByText("允许引擎原生 Subagent")).toBeVisible();
     await expect(page.locator("select")).toBeVisible();
 

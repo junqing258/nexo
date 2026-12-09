@@ -18,9 +18,13 @@ import {
   type RuntimeExecutionInput,
 } from "@nexo/runtime-core";
 import {
+  estimateModelContextWindow,
+  formatCompactTokens,
   getAgentStatusLabel,
+  getContextUsagePercent,
   TEAM_TEMPLATES,
   type Agent,
+  type AgentContextUsage,
   type ApprovalRequest,
   type CreateAgentInput,
   type CreateTeamInput,
@@ -540,20 +544,30 @@ export class AgentManager extends EventEmitter {
             : team.coordinatorMode === "role_lead"
               ? "Lead 协调"
               : "纯手动 @ 路由";
+        let hasHighContextAgent = false;
         const lines: string[] = [
           `### 团队状态 · ${team.name}`,
           `- 运行模式：\`${this.runtimeMode}\` · 路由模式：${modeLabel}`,
           "",
-          "| 成员 | 运行时 | 状态 | 排队 | 会话 |",
-          "| --- | --- | --- | --- | --- |",
+          "| 成员 | 运行时 | 状态 | 排队 | 上下文容量 | 会话 |",
+          "| --- | --- | --- | --- | --- | --- |",
           ...agents.map((a) => {
             const roleTag = a.isCoordinator ? " (协调者)" : "";
             const runtimeLabel = a.runtime === "claude" ? "Claude Code" : "Codex";
             const queueDepth = this.db.getQueueDepth(a.id);
             const sessionText = a.sessionId ? `\`${a.sessionId.slice(0, 8)}...\`` : "新会话";
-            return `| ${a.name}${roleTag} | ${runtimeLabel} | ${getAgentStatusLabel(a)} | ${queueDepth} | ${sessionText} |`;
+            const pct = getContextUsagePercent(a.contextUsage);
+            if (pct !== null && pct >= 80) hasHighContextAgent = true;
+            const contextText =
+              a.contextUsage && pct !== null
+                ? `${pct >= 80 ? "⚠️ " : ""}${formatCompactTokens(a.contextUsage.usedTokens)} / ${formatCompactTokens(a.contextUsage.windowTokens)} (${pct}%)`
+                : "-";
+            return `| ${a.name}${roleTag} | ${runtimeLabel} | ${getAgentStatusLabel(a)} | ${queueDepth} | ${contextText} | ${sessionText} |`;
           }),
         ];
+        if (hasHighContextAgent) {
+          lines.push("", "> 提示：部分 Agent 上下文占用已达 80% 以上，可使用 `/reset @角色名` 重置会话上下文。");
+        }
         return lines.join("\n");
       }
 
@@ -665,6 +679,12 @@ export class AgentManager extends EventEmitter {
 
   resetAgentSession(agentId: string): Agent {
     const updated = this.db.updateAgentSession(agentId, null);
+    this.emitStream({
+      type: "agent.context.updated",
+      teamId: updated.teamId,
+      agentId: updated.id,
+      contextUsage: null,
+    });
     this.emitTeamAgentsSynced(updated.teamId);
     return updated;
   }
@@ -864,6 +884,8 @@ export class AgentManager extends EventEmitter {
     let resolvedSessionId = agent.sessionId;
     let inputTokens = 0;
     let outputTokens = 0;
+    let contextUsedTokens: number | null = null;
+    let contextWindowTokens: number | null = null;
     let costUsd = 0;
     let runStatus: "completed" | "failed" | "cancelled" | "timeout" = "completed";
     let errorSummary: string | null = null;
@@ -952,9 +974,28 @@ export class AgentManager extends EventEmitter {
             timestamp: new Date().toISOString(),
           });
         } else if (ev.type === "usage_report") {
-          inputTokens = ev.inputTokens;
-          outputTokens = ev.outputTokens;
+          if (ev.inputTokens > 0) inputTokens = ev.inputTokens;
+          if (ev.outputTokens > 0) outputTokens = ev.outputTokens;
           costUsd = ev.costUsd ?? costUsd;
+          if (typeof ev.contextUsedTokens === "number" && ev.contextUsedTokens > 0) {
+            contextUsedTokens = ev.contextUsedTokens;
+            contextWindowTokens =
+              typeof ev.contextWindowTokens === "number" && ev.contextWindowTokens > 0
+                ? ev.contextWindowTokens
+                : estimateModelContextWindow(agent.runtime, execInput.model);
+            const contextUsage: AgentContextUsage = {
+              usedTokens: contextUsedTokens,
+              windowTokens: contextWindowTokens,
+              updatedAt: Date.now(),
+            };
+            this.db.updateAgentContextUsage(agent.id, contextUsage);
+            this.emitStream({
+              type: "agent.context.updated",
+              teamId: team.id,
+              agentId: agent.id,
+              contextUsage,
+            });
+          }
         } else if (ev.type === "completed") {
           finalText = ev.finalText || finalText;
           if (ev.sessionId) {
@@ -983,6 +1024,8 @@ export class AgentManager extends EventEmitter {
       runtimeSessionId: resolvedSessionId,
       inputTokens,
       outputTokens,
+      contextUsedTokens,
+      contextWindowTokens,
       costUsd,
       errorSummary,
     });
@@ -1353,6 +1396,7 @@ export class AgentManager extends EventEmitter {
         status: a.status,
         waitingReason: a.waitingReason,
         skills: a.skills,
+        contextUsage: formatMcpContextUsage(a.contextUsage),
       })),
     };
   }
@@ -1369,6 +1413,7 @@ export class AgentManager extends EventEmitter {
       status: agent.status,
       waitingReason: agent.waitingReason,
       queueDepth: this.db.getQueueDepth(agent.id),
+      contextUsage: formatMcpContextUsage(agent.contextUsage),
     };
   }
 
@@ -1552,3 +1597,13 @@ export class AgentManager extends EventEmitter {
 }
 
 type MemoryEntry = import("@nexo/shared").MemoryEntry;
+
+function formatMcpContextUsage(usage: AgentContextUsage | null | undefined) {
+  if (!usage || usage.windowTokens <= 0) return null;
+  return {
+    usedTokens: usage.usedTokens,
+    windowTokens: usage.windowTokens,
+    usagePercent: getContextUsagePercent(usage),
+    updatedAt: usage.updatedAt,
+  };
+}

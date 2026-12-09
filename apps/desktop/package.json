@@ -19,10 +19,16 @@
     "productName": "Nexo",
     "electronDist": "node_modules/electron/dist",
     "asar": false,
-    "files": ["out/**/*", "resources/icon.png"],
+    "files": [
+      "out/**/*",
+      "resources/icon.png"
+    ],
     "mac": {
       "icon": "resources/icon.icns",
-      "identity": "-"
+      "identity": "-",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Nexo 需要访问麦克风以启用 SenseVoice 语音输入功能。"
+      }
     }
   },
   "dependencies": {
@@ -54,6 +60,7 @@
     "rehype-highlight": "^7.0.2",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
+    "sherpa-onnx-node": "^2.0.3",
     "tailwind-merge": "^3.3.0",
     "zustand": "^5.0.5"
   },

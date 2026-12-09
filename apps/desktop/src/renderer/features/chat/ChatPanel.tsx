@@ -13,13 +13,17 @@ import {
   FileText,
   FolderGit2,
   Image as ImageIcon,
+  Loader2,
+  Mic,
   PanelLeft,
   Paperclip,
   Pause,
   Pencil,
   Play,
   Plus,
+  Settings2,
   ShieldAlert,
+  Square,
   Terminal,
   User,
   UserCog,
@@ -28,7 +32,10 @@ import {
   X,
 } from "lucide-react";
 import {
+  estimateModelContextWindow,
+  formatCompactTokens,
   getAgentStatusLabel,
+  getContextUsagePercent,
   type Agent,
   type Message,
   type MessageAttachment,
@@ -47,6 +54,11 @@ import {
   extractActiveSlashQuery,
   filterSlashCommands,
 } from "@/lib/slashAutocomplete";
+import {
+  BrowserVoiceRecorder,
+  formatRecordingDuration,
+  insertTranscriptIntoDraft,
+} from "@/lib/voiceRecorder";
 import { cn } from "@/lib/utils";
 import { useNexoStore } from "@/stores/useNexoStore";
 
@@ -103,6 +115,70 @@ function StatusDot({ status }: { status: Agent["status"] }) {
   return <span className={cn("inline-block h-1.5 w-1.5 shrink-0 rounded-full", dotClass)} />;
 }
 
+function ContextRing({
+  percent,
+  size = 16,
+  strokeWidth = 2,
+  title,
+  testId,
+}: {
+  percent: number | null;
+  size?: number;
+  strokeWidth?: number;
+  title?: string;
+  testId?: string;
+}) {
+  const clamped = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - clamped / 100);
+  const arcColor =
+    clamped >= 85
+      ? "text-destructive"
+      : clamped >= 70
+        ? "text-amber-500"
+        : "text-ink";
+
+  return (
+    <span
+      title={title}
+      data-testid={testId}
+      role="progressbar"
+      aria-label={title ?? "上下文容量"}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={clamped}
+      className="inline-flex shrink-0 items-center justify-center"
+    >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={strokeWidth}
+          className="text-hairline"
+        />
+        {clamped > 0 && (
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            className={cn("transition-[stroke-dashoffset] duration-300", arcColor)}
+          />
+        )}
+      </svg>
+    </span>
+  );
+}
+
 function statusTextColor(status: Agent["status"]): string {
   switch (status) {
     case "idle":
@@ -118,7 +194,13 @@ function statusTextColor(status: Agent["status"]): string {
   }
 }
 
-export function ChatPanel() {
+export function ChatPanel({
+  headerActions,
+  onOpenVoiceSettings,
+}: {
+  headerActions?: React.ReactNode;
+  onOpenVoiceSettings?: () => void;
+}) {
   const {
     teams,
     activeTeamId,
@@ -129,10 +211,12 @@ export function ChatPanel() {
     pendingApprovals,
     streamingByAgent,
     slashCommands,
+    voiceStatus,
     bannerNotice,
     dismissBanner,
     sendHumanMessage,
     refreshSlashCommands,
+    refreshVoiceStatus,
     decideApproval,
     openTeamWindow,
     dockTeamToMainWindow,
@@ -149,6 +233,11 @@ export function ChatPanel() {
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [attachError, setAttachError] = useState<string | null>(null);
+  const [voiceState, setVoiceState] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceElapsedMs, setVoiceElapsedMs] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceNeedsSetup, setVoiceNeedsSetup] = useState(false);
   const [previewDraft, setPreviewDraft] = useState(false);
   const [rosterCollapsed, setRosterCollapsed] = useState(false);
   const [showMentionMenu, setShowMentionMenu] = useState(false);
@@ -159,9 +248,16 @@ export function ChatPanel() {
   const [teamAgentsOpen, setTeamAgentsOpen] = useState(false);
   const [agentFormOpen, setAgentFormOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
+  const [composerHeight, setComposerHeight] = useState(148);
+  const [alignedRightSlotWidth, setAlignedRightSlotWidth] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const timelineContentRef = useRef<HTMLDivElement>(null);
+  const composerOverlayRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const slashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const voiceRecorderRef = useRef<BrowserVoiceRecorder | null>(null);
+  const voiceActionRef = useRef<() => Promise<void>>(async () => undefined);
 
   const addAttachments = (incoming: MessageAttachment[]) => {
     if (incoming.length === 0) return;
@@ -265,6 +361,19 @@ export function ChatPanel() {
           : agents.length > 0 && agents.every((a) => a.status === "paused")
             ? "paused"
             : "idle";
+  const peakContextAgent = agents.reduce<{
+    agent: Agent;
+    pct: number;
+  } | null>((peak, agent) => {
+    const pct = getContextUsagePercent(agent.contextUsage);
+    if (pct === null) return peak;
+    if (!peak || pct > peak.pct) return { agent, pct };
+    return peak;
+  }, null);
+  const maxContextPct = peakContextAgent?.pct ?? null;
+  const teamContextTooltip = peakContextAgent?.agent.contextUsage
+    ? `最高上下文占用：${peakContextAgent.agent.name} ${formatCompactTokens(peakContextAgent.agent.contextUsage.usedTokens)} / ${formatCompactTokens(peakContextAgent.agent.contextUsage.windowTokens)} (${peakContextAgent.pct}%)`
+    : "团队上下文容量：全部为新会话 (0%)";
 
   const activeSlashQuery = extractActiveSlashQuery(draft, slashCursorPos ?? draft.length);
   const filteredSlashCommands = filterSlashCommands(
@@ -293,8 +402,45 @@ export function ChatPanel() {
   }, [activeSlashIndex, showSlashMenu]);
 
   useEffect(() => {
+    if (voiceState !== "recording") {
+      setVoiceElapsedMs(0);
+      setVoiceLevel(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setVoiceElapsedMs(Date.now() - started);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [voiceState]);
+
+  useEffect(() => {
+    return () => {
+      void voiceRecorderRef.current?.cancel();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        void voiceActionRef.current();
+      } else if (e.key === "Escape" && voiceState === "recording") {
+        e.preventDefault();
+        void voiceRecorderRef.current?.cancel();
+        setVoiceState("idle");
+        setVoiceError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [voiceState]);
+
+  useEffect(() => {
     setAttachments([]);
     setAttachError(null);
+    setVoiceError(null);
+    setVoiceNeedsSetup(false);
     setSlashButtonOpen(false);
     setSlashDismissed(false);
   }, [activeTeamId]);
@@ -309,10 +455,69 @@ export function ChatPanel() {
     }
   }, [streamingLength]);
 
+  useEffect(() => {
+    const el = composerOverlayRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const syncHeight = () => {
+      const next = Math.ceil(el.getBoundingClientRect().height);
+      if (next > 0) {
+        setComposerHeight((prev) => (prev === next ? prev : next));
+      }
+    };
+    syncHeight();
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [team?.id]);
+
+  useEffect(() => {
+    if (!headerActions) {
+      setAlignedRightSlotWidth(null);
+      return;
+    }
+    const headerEl = headerRef.current;
+    const timelineEl = timelineContentRef.current;
+    if (!headerEl || !timelineEl || typeof ResizeObserver === "undefined") return;
+    const syncDivider = () => {
+      const headerRect = headerEl.getBoundingClientRect();
+      const timelineRect = timelineEl.getBoundingClientRect();
+      const nextWidth = Math.round(headerRect.right - timelineRect.right + 1);
+      if (nextWidth > 0) {
+        setAlignedRightSlotWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+      }
+    };
+    syncDivider();
+    const observer = new ResizeObserver(syncDivider);
+    observer.observe(headerEl);
+    observer.observe(timelineEl);
+    window.addEventListener("resize", syncDivider);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncDivider);
+    };
+  }, [Boolean(headerActions), team?.id]);
+
   if (!team) {
     return (
-      <div className="flex flex-1 items-center justify-center bg-surface-chat text-sm text-steel">
-        请选择或创建一个 AI 协作团队
+      <div className="flex h-full min-w-0 flex-1 flex-col bg-surface-chat">
+        <header
+          data-testid="chat-panel-header"
+          className={cn(
+            "titlebar-drag flex h-[var(--workbench-header-height)] shrink-0 items-center justify-between gap-3 border-b border-hairline bg-surface-titlebar px-5",
+            isDetachedWindow && "pl-[84px]"
+          )}
+        >
+          <span
+            data-testid={isDetachedWindow ? "detached-window-title" : undefined}
+            className="truncate text-[13px] font-medium text-steel"
+          >
+            {isDetachedWindow ? "团队窗体" : ""}
+          </span>
+          {headerActions}
+        </header>
+        <div className="flex flex-1 items-center justify-center bg-surface-chat text-sm text-steel">
+          请选择或创建一个 AI 协作团队
+        </div>
       </div>
     );
   }
@@ -331,6 +536,138 @@ export function ChatPanel() {
     setSlashCursorPos(0);
     await sendHumanMessage(text, { attachments: outgoingAttachments });
   };
+
+  const handleCancelVoice = async () => {
+    await voiceRecorderRef.current?.cancel();
+    setVoiceState("idle");
+    setVoiceLevel(0);
+    setVoiceElapsedMs(0);
+    setVoiceError(null);
+  };
+
+  const handleToggleVoice = async () => {
+    if (voiceState === "transcribing") return;
+
+    if (voiceState === "recording") {
+      const recorder = voiceRecorderRef.current;
+      if (!recorder) {
+        setVoiceState("idle");
+        return;
+      }
+      setVoiceState("transcribing");
+      setVoiceError(null);
+      setVoiceNeedsSetup(false);
+      try {
+        const recorded = await recorder.stop();
+        if (recorded.durationMs < 250 || recorded.audioDurationMs < 200) {
+          setVoiceError("说话时间过短，请重试");
+          setVoiceState("idle");
+          return;
+        }
+        if (recorded.peakLevel < 0.008) {
+          setVoiceError(
+            `检测到录音几乎静音（当前设备：${recorded.deviceLabel}），请在语音设置中确认麦克风设备或调高输入音量。`
+          );
+          setVoiceNeedsSetup(true);
+          setVoiceState("idle");
+          return;
+        }
+        const result = await window.nexo.voice.transcribe({
+          wavBase64: recorded.wavBase64,
+          sampleRate: recorded.sampleRate,
+        });
+        const recognized = result.text.trim();
+        if (!recognized) {
+          setVoiceError("未识别到有效语音内容，请靠近麦克风重试");
+          return;
+        }
+
+        const cursor = textareaRef.current?.selectionStart ?? slashCursorPos ?? draft.length;
+        const { nextDraft, nextCursor } = insertTranscriptIntoDraft(draft, recognized, cursor);
+        const latestVoice = useNexoStore.getState().voiceStatus;
+
+        if (latestVoice?.config.autoSend) {
+          const outgoingAttachments = attachments;
+          setDraft("");
+          setAttachments([]);
+          setAttachError(null);
+          setPreviewDraft(false);
+          setShowMentionMenu(false);
+          setSlashButtonOpen(false);
+          setSlashDismissed(false);
+          setSlashCursorPos(0);
+          await sendHumanMessage(nextDraft, { attachments: outgoingAttachments });
+        } else {
+          setDraft(nextDraft);
+          setSlashCursorPos(nextCursor);
+          setPreviewDraft(false);
+          requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (el) {
+              el.focus();
+              el.setSelectionRange(nextCursor, nextCursor);
+            }
+          });
+        }
+      } catch (err) {
+        const msg = formatIpcError(err);
+        setVoiceError(msg);
+        if (msg.includes("模型") || msg.includes("API") || msg.includes("配置")) {
+          setVoiceNeedsSetup(true);
+        }
+      } finally {
+        setVoiceState("idle");
+      }
+      return;
+    }
+
+    // Idle -> Start recording
+    setVoiceError(null);
+    setVoiceNeedsSetup(false);
+
+    if (!window.nexo.voice) {
+      setVoiceError("当前环境未启用 SenseVoice 语音接口");
+      return;
+    }
+
+    const latestStatus = (await window.nexo.voice.getStatus().catch(() => null)) ?? voiceStatus;
+    if (latestStatus) {
+      void refreshVoiceStatus();
+    }
+    if (latestStatus && !latestStatus.ready) {
+      const reason =
+        latestStatus.config.mode === "local"
+          ? latestStatus.localRuntimeAvailable
+            ? "本地 SenseVoice 模型尚未下载，请先在「偏好设置 → 语音输入」中一键下载模型或切换为 HTTP API 模式。"
+            : "未检测到本地 ONNX 运行时，请在「偏好设置 → 语音输入」中切换至 HTTP API 模式。"
+          : "SenseVoice HTTP API 尚未配置完成，请前往「偏好设置 → 语音输入」填写 Endpoint 与 API Key。";
+      setVoiceError(reason);
+      setVoiceNeedsSetup(true);
+      return;
+    }
+
+    try {
+      const perm = await window.nexo.voice.requestMicPermission();
+      if (!perm.granted) {
+        setVoiceError("麦克风权限未授权，请在系统设置 → 隐私与安全性 → 麦克风 中允许 Nexo 访问麦克风。");
+        return;
+      }
+
+      if (!voiceRecorderRef.current) {
+        voiceRecorderRef.current = new BrowserVoiceRecorder();
+      }
+      await voiceRecorderRef.current.start({
+        deviceId: latestStatus?.config.inputDeviceId ?? null,
+        onLevel: (level) => setVoiceLevel(level),
+      });
+      setVoiceState("recording");
+    } catch (err) {
+      setVoiceState("idle");
+      setVoiceError(`启动录音失败：${formatIpcError(err)}`);
+    }
+  };
+
+  voiceActionRef.current = handleToggleVoice;
 
   const handleSelectSlashCommand = (cmd: SlashCommandDefinition) => {
     const { nextDraft, nextCursor } = applySlashCommandCompletion(draft, activeSlashQuery, cmd);
@@ -404,7 +741,7 @@ export function ChatPanel() {
       onDrop={handleDrop}
     >
       {isDraggingFiles && (
-        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-surface-chat/85 backdrop-blur-[2px]">
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center bg-surface-chat/85 backdrop-blur-[2px]">
           <div className="rounded-[6px] border-2 border-dashed border-ink/40 bg-canvas px-8 py-6 text-center shadow-modal space-y-1.5">
             <Paperclip className="mx-auto h-5 w-5 text-ink" />
             <div className="text-sm font-medium text-ink">释放鼠标以添加文件附件</div>
@@ -413,73 +750,109 @@ export function ChatPanel() {
         </div>
       )}
 
-      {/* Editorial Monochrome Team Subheader */}
-      <div className="flex items-center justify-between gap-4 border-b border-hairline bg-surface-chat px-6 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] bg-soft-cloud text-ink">
-            <Users className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate text-[15px] font-semibold tracking-[-0.015em] text-ink">
-                {team.name}
-              </h1>
-              <Badge variant="secondary" className="text-[10.5px]">
-                {team.coordinatorMode === "dedicated_chief"
-                  ? "Chief 统筹"
-                  : team.coordinatorMode === "role_lead"
-                    ? "Lead 协调"
-                    : "手动 @ 路由"}
-              </Badge>
+      {/* Unified Top Workbench Header — aligned with InspectorDrawer header divider */}
+      <header
+        ref={headerRef}
+        data-testid="chat-panel-header"
+        className={cn(
+          "titlebar-drag flex h-[var(--workbench-header-height)] shrink-0 items-center justify-between gap-3 border-b border-hairline bg-surface-titlebar pl-5",
+          headerActions ? "pr-0" : "pr-5",
+          isDetachedWindow && "pl-[84px]"
+        )}
+      >
+        <div className={cn("flex min-w-0 flex-1 items-center justify-between gap-3", headerActions && "pr-3")}>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-soft-cloud text-ink">
+              <Users className="h-3.5 w-3.5" />
             </div>
-            <p className="mt-0.5 truncate text-[11.5px] text-steel">
-              1 位人类 · {agents.length} 位 Agent · {team.repoPath}
-            </p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1
+                  data-testid={isDetachedWindow ? "detached-window-title" : undefined}
+                  className="truncate text-[14px] font-semibold leading-tight tracking-[-0.015em] text-ink"
+                >
+                  {team.name}
+                </h1>
+                <Badge variant="secondary" className="shrink-0 px-2 py-0 text-[10px] leading-[18px]">
+                  {team.coordinatorMode === "dedicated_chief"
+                    ? "Chief 统筹"
+                    : team.coordinatorMode === "role_lead"
+                      ? "Lead 协调"
+                      : "手动 @ 路由"}
+                </Badge>
+                {isDetachedWindow && !inspectorOpen && (
+                  <Badge variant="outline" className="hidden shrink-0 px-2 py-0 text-[10px] leading-[18px] lg:inline-flex">
+                    独立窗体
+                  </Badge>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-[11px] leading-tight text-steel">
+                1 位人类 · {agents.length} 位 Agent · {team.repoPath}
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setTeamAgentsOpen(true)}
-            title="管理团队 Agent 成员（新增、编辑、删除）"
-          >
-            <UserCog className="h-3.5 w-3.5 text-graphite" />
-            成员管理
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void window.nexo.os.openExternal("vscode", team.repoPath)}
-            title="在 VS Code 中打开仓库"
-          >
-            <FolderGit2 className="h-3.5 w-3.5 text-graphite" />
-            打开仓库
-          </Button>
-          {isDetachedWindow ? (
+          <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void dockTeamToMainWindow(team.id)}
-              title="关闭此独立窗体并返回主窗口"
+              className="h-7 px-2.5 text-xs"
+              onClick={() => setTeamAgentsOpen(true)}
+              title="管理团队 Agent 成员（新增、编辑、删除）"
             >
-              <PanelLeft className="h-3.5 w-3.5 text-graphite" />
-              收回主窗体
+              <UserCog className="h-3.5 w-3.5 text-graphite" />
+              成员管理
             </Button>
-          ) : (
             <Button
-              variant={isTeamDetached ? "secondary" : "outline"}
+              variant="outline"
               size="sm"
-              onClick={() => void openTeamWindow(team.id)}
-              title={isTeamDetached ? "切换到已打开的独立窗体" : "在独立单团队窗体中打开"}
+              className="h-7 px-2.5 text-xs"
+              onClick={() => void window.nexo.os.openExternal("vscode", team.repoPath)}
+              title="在 VS Code 中打开仓库"
             >
-              <ExternalLink className={cn("h-3.5 w-3.5", isTeamDetached ? "text-ink" : "text-graphite")} />
-              {isTeamDetached ? "聚焦独立窗体" : "独立窗体"}
+              <FolderGit2 className="h-3.5 w-3.5 text-graphite" />
+              打开仓库
             </Button>
-          )}
+            {isDetachedWindow ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => void dockTeamToMainWindow(team.id)}
+                title="关闭此独立窗体并返回主窗口"
+              >
+                <PanelLeft className="h-3.5 w-3.5 text-graphite" />
+                收回主窗体
+              </Button>
+            ) : (
+              <Button
+                variant={isTeamDetached ? "secondary" : "outline"}
+                size="sm"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => void openTeamWindow(team.id)}
+                title={isTeamDetached ? "切换到已打开的独立窗体" : "在独立单团队窗体中打开"}
+              >
+                <ExternalLink className={cn("h-3.5 w-3.5", isTeamDetached ? "text-ink" : "text-graphite")} />
+                {isTeamDetached ? "聚焦独立窗体" : "独立窗体"}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+
+        {headerActions && (
+          <div
+            className="flex shrink-0 items-center justify-end pr-3.5"
+            style={alignedRightSlotWidth ? { minWidth: alignedRightSlotWidth } : undefined}
+          >
+            <span
+              aria-hidden="true"
+              data-testid="chat-header-right-divider"
+              className="mr-auto h-4 w-px shrink-0 bg-hairline"
+            />
+            <div className="pl-2">{headerActions}</div>
+          </div>
+        )}
+      </header>
 
       {/* Detached Window Status Strip in Main Window */}
       {!isDetachedWindow && isTeamDetached && (
@@ -555,28 +928,62 @@ export function ChatPanel() {
               </span>
               <span className="font-medium">团队状态</span>
               <span className="text-steel">· {rosterSummary}</span>
+              <span
+                title={teamContextTooltip}
+                className={cn(
+                  "inline-flex h-5 w-5 items-center justify-center rounded-full",
+                  maxContextPct !== null && maxContextPct >= 85 && "bg-danger-soft"
+                )}
+              >
+                <ContextRing
+                  percent={maxContextPct}
+                  size={15}
+                  strokeWidth={2}
+                  title={teamContextTooltip}
+                  testId="team-status-context-ring"
+                />
+              </span>
               <ChevronDown className="h-3.5 w-3.5 text-steel" />
             </button>
           ) : (
             <div
               data-testid="team-status-floating-panel"
-              className="pointer-events-auto w-[272px] max-w-[calc(100%-2rem)] overflow-hidden rounded-[6px] border border-hairline bg-canvas/96 shadow-modal backdrop-blur-md"
+              className="pointer-events-auto w-[312px] max-w-[calc(100%-2rem)] overflow-hidden rounded-[6px] border border-hairline bg-canvas/96 shadow-modal backdrop-blur-md"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-hairline px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-hairline px-4 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <StatusDot status={rosterDotStatus} />
                   <span className="text-xs font-semibold text-ink">团队状态</span>
                   <span className="truncate text-[11px] text-steel">{rosterSummary}</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setRosterCollapsed(true)}
-                  aria-label="收起团队状态浮窗"
-                  title="收起团队状态浮窗"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
-                >
-                  <ChevronUp className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    title={teamContextTooltip}
+                    className={cn(
+                      "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+                      maxContextPct !== null && maxContextPct >= 85 && "bg-danger-soft"
+                    )}
+                  >
+                    <ContextRing
+                      percent={maxContextPct}
+                      size={16}
+                      strokeWidth={2}
+                      title={teamContextTooltip}
+                      testId="team-status-context-ring"
+                    />
+                  </span>
+                  <div className="flex w-12 shrink-0 justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setRosterCollapsed(true)}
+                      aria-label="收起团队状态浮窗"
+                      title="收起团队状态浮窗"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="max-h-[240px] overflow-y-auto p-1.5 space-y-0.5">
@@ -585,16 +992,23 @@ export function ChatPanel() {
                 ) : (
                   agents.map((agent) => {
                     const isInspected = inspectorOpen && selectedAgentId === agent.id;
+                    const contextPct = getContextUsagePercent(agent.contextUsage);
+                    const fallbackWindow = estimateModelContextWindow(agent.runtime, agent.model);
+                    const contextDetail =
+                      agent.contextUsage && contextPct !== null
+                        ? `上下文 ${formatCompactTokens(agent.contextUsage.usedTokens)} / ${formatCompactTokens(agent.contextUsage.windowTokens)} (${contextPct}%)`
+                        : `上下文 0 / ${formatCompactTokens(fallbackWindow)} (0% · 新会话)`;
                     return (
                       <div
                         key={agent.id}
-                        title={`${agent.name} · ${agent.runtime === "claude" ? "Claude Code" : "Codex"} · 点击查看工作区`}
+                        data-testid={`team-status-agent-row-${agent.id}`}
+                        title={`${agent.name} · ${agent.runtime === "claude" ? "Claude Code" : "Codex"} · ${contextDetail} · 点击查看工作区`}
                         onClick={() => {
                           setSelectedAgentId(agent.id);
                           setInspectorTab("diff");
                         }}
                         className={cn(
-                          "group flex cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 transition-colors duration-150",
+                          "group flex h-8 cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 transition-colors duration-150",
                           isInspected ? "bg-soft-cloud" : "hover:bg-soft-cloud/70"
                         )}
                       >
@@ -614,7 +1028,7 @@ export function ChatPanel() {
                           )}
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-2">
                           <div className="hidden items-center gap-0.5 group-hover:flex">
                             <button
                               type="button"
@@ -654,7 +1068,27 @@ export function ChatPanel() {
                               </button>
                             )}
                           </div>
-                          <span className={cn("text-[11px] font-medium", statusTextColor(agent.status))}>
+                          <span
+                            title={contextDetail}
+                            data-testid={`agent-context-usage-${agent.id}`}
+                            className={cn(
+                              "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+                              contextPct !== null && contextPct >= 85 && "bg-danger-soft"
+                            )}
+                          >
+                            <ContextRing
+                              percent={contextPct}
+                              size={16}
+                              strokeWidth={2}
+                              title={contextDetail}
+                            />
+                          </span>
+                          <span
+                            className={cn(
+                              "w-12 shrink-0 whitespace-nowrap text-right text-[11px] font-medium",
+                              statusTextColor(agent.status)
+                            )}
+                          >
                             {getAgentStatusLabel(agent)}
                           </span>
                         </div>
@@ -667,8 +1101,11 @@ export function ChatPanel() {
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 pb-8 pt-6">
-          <div className="mx-auto max-w-3xl space-y-5">
+        <div
+          className="flex-1 overflow-y-auto px-7 pt-6 [scrollbar-gutter:stable]"
+          style={{ paddingBottom: composerHeight + 24 }}
+        >
+          <div ref={timelineContentRef} data-testid="chat-timeline-content" className="mx-auto max-w-[704px] space-y-5">
             {/* OpenAI Editorial Empty State */}
             {messages.length === 0 && streamingList.length === 0 && (
               <div className="py-6 space-y-8">
@@ -859,16 +1296,24 @@ export function ChatPanel() {
             <div ref={bottomRef} />
           </div>
         </div>
-      </div>
 
-      {/* Floating Prompt Composer (OpenAI search-pill inspired monochrome container) */}
-      <div className="relative bg-gradient-to-t from-surface-chat via-surface-chat/95 to-transparent px-6 pb-5 pt-2">
-        <div className="relative mx-auto max-w-3xl">
-          {showSlashMenu && (
-            <div
-              data-testid="slash-command-menu"
-              className="absolute bottom-full left-0 z-20 mb-2.5 w-full max-w-[460px] rounded-[6px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal"
-            >
+        {/* Floating Prompt Composer — ChatGPT-style split backdrop: upper half transparent, lower half opaque */}
+        <div
+          ref={composerOverlayRef}
+          data-testid="chat-composer-backdrop"
+          className="pointer-events-none absolute bottom-0 left-0 right-[6px] z-20 bg-transparent px-6 pb-5 pt-2"
+        >
+          <div
+            aria-hidden="true"
+            data-testid="chat-composer-lower-mask"
+            className="pointer-events-none absolute inset-x-0 bottom-0 top-1/2 bg-surface-chat"
+          />
+          <div className="relative mx-auto max-w-[712px]">
+            {showSlashMenu && (
+              <div
+                data-testid="slash-command-menu"
+                className="pointer-events-auto absolute bottom-full left-0 z-30 mb-2.5 w-full max-w-[460px] rounded-[6px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal"
+              >
               <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-steel">
                 <span className="font-medium text-ink">Slash Commands</span>
                 <span>↑↓ 选择 · Tab/Enter 补全 · Esc 关闭</span>
@@ -936,7 +1381,7 @@ export function ChatPanel() {
           )}
 
           {showMentionMenu && (
-            <div className="absolute bottom-full left-0 mb-2.5 w-72 rounded-[6px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal">
+            <div className="pointer-events-auto absolute bottom-full left-0 z-30 mb-2.5 w-72 rounded-[6px] border border-hairline bg-popover p-1.5 text-popover-foreground shadow-modal">
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-steel">直达指定 Agent</div>
               <div className="space-y-0.5">
                 {agents.map((a, idx) => {
@@ -961,8 +1406,43 @@ export function ChatPanel() {
             </div>
           )}
 
+          {voiceError && (
+            <div
+              data-testid="voice-error-banner"
+              className="pointer-events-auto mb-2.5 flex items-center justify-between gap-2 rounded-[6px] border border-danger-border bg-danger-soft px-3.5 py-2 text-xs font-medium text-destructive"
+            >
+              <span className="min-w-0 flex-1">{voiceError}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {voiceNeedsSetup && onOpenVoiceSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVoiceError(null);
+                      onOpenVoiceSettings();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-destructive/12 px-2.5 py-1 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/20 cursor-pointer"
+                  >
+                    <Settings2 className="h-3 w-3" />
+                    前往语音设置
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVoiceError(null);
+                    setVoiceNeedsSetup(false);
+                  }}
+                  className="rounded-full p-0.5 text-destructive/80 hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+                  aria-label="关闭语音错误提示"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {attachError && (
-            <div className="mb-2.5 flex items-center justify-between rounded-[6px] border border-danger-border bg-danger-soft px-3.5 py-2 text-xs font-medium text-destructive">
+            <div className="pointer-events-auto mb-2.5 flex items-center justify-between rounded-[6px] border border-danger-border bg-danger-soft px-3.5 py-2 text-xs font-medium text-destructive">
               <span>{attachError}</span>
               <button
                 type="button"
@@ -975,7 +1455,10 @@ export function ChatPanel() {
             </div>
           )}
 
-          <div className="rounded-[24px] border border-hairline bg-surface-input px-4 pb-3 pt-3 shadow-composer transition-colors duration-150 focus-within:ring-2 focus-within:ring-focus-ring">
+          <div
+            data-testid="chat-composer-card"
+            className="pointer-events-auto rounded-[24px] border border-hairline bg-surface-input px-4 pb-3 pt-3 shadow-composer transition-colors duration-150"
+          >
             {attachments.length > 0 && (
               <div className="mb-2.5 flex flex-wrap gap-1.5 border-b border-hairline pb-2.5">
                 {attachments.map((att) => (
@@ -1161,15 +1644,96 @@ export function ChatPanel() {
                 )}
               </div>
 
-              <Button
-                size="sm"
-                className="h-8 shrink-0 px-4"
-                onClick={() => void handleSend()}
-                disabled={!draft.trim() && attachments.length === 0}
-              >
-                <ArrowUp className="h-3.5 w-3.5" />
-                发送
-              </Button>
+              <div className="flex items-center gap-1.5">
+                {voiceState === "recording" && (
+                  <div
+                    data-testid="voice-recording-pill"
+                    className="inline-flex h-8 items-center gap-2 rounded-full border border-hairline bg-soft-cloud pl-2.5 pr-1 text-xs text-ink"
+                  >
+                    <span className="relative flex h-2 w-2 shrink-0 items-center justify-center" aria-hidden="true">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500/55" />
+                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-red-500" />
+                    </span>
+                    <span className="flex h-4 items-center gap-[2px]" aria-hidden="true">
+                      {[0.38, 0.72, 1, 0.82, 0.96, 0.62, 0.35].map((weight, i) => {
+                        const minH = i % 2 === 0 ? 3 : 5;
+                        const heightPx = Math.max(minH, Math.min(14, Math.round(minH + voiceLevel * 11 * weight)));
+                        return (
+                          <span
+                            key={i}
+                            style={{ height: `${heightPx}px` }}
+                            className="w-[2px] rounded-full bg-ink/70 transition-[height] duration-75"
+                          />
+                        );
+                      })}
+                    </span>
+                    <span className="font-mono text-[11px] font-medium tracking-[-0.02em] text-charcoal tabular-nums">
+                      {formatRecordingDuration(voiceElapsedMs)}
+                    </span>
+                    <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelVoice()}
+                      aria-label="取消录音"
+                      title="取消录音 (Esc)"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-canvas hover:text-ink focus:outline-none cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {voiceState === "transcribing" && (
+                  <span
+                    data-testid="voice-transcribing-badge"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-hairline bg-soft-cloud px-3 text-[11.5px] font-medium text-charcoal"
+                  >
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-graphite" />
+                    <span>正在转写...</span>
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="voice-input-button"
+                  onClick={() => void handleToggleVoice()}
+                  disabled={voiceState === "transcribing"}
+                  aria-label={voiceState === "recording" ? "停止录音并转写" : "SenseVoice 语音输入"}
+                  title={
+                    voiceState === "recording"
+                      ? "点击停止并转写（快捷键 ⌘⇧V，Esc 取消）"
+                      : voiceStatus?.ready
+                        ? `SenseVoice 语音输入（${voiceStatus.config.mode === "local" ? "本地离线" : "HTTP API"} · 快捷键 ⌘⇧V）`
+                        : "SenseVoice 语音输入（点击配置或开始录音 · ⌘⇧V）"
+                  }
+                  className={cn(
+                    "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
+                    voiceState === "recording"
+                      ? "bg-primary text-primary-foreground shadow-lift hover:opacity-85 active:opacity-75"
+                      : "text-graphite hover:bg-soft-cloud hover:text-ink"
+                  )}
+                >
+                  {voiceState === "transcribing" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : voiceState === "recording" ? (
+                    <Square className="h-3 w-3 rounded-[2px] fill-current" />
+                  ) : (
+                    <Mic className="h-4 w-4" />
+                  )}
+                </button>
+
+                <Button
+                  size="icon"
+                  className="h-8 w-8 shrink-0 rounded-full p-0"
+                  aria-label="发送"
+                  title="发送"
+                  onClick={() => void handleSend()}
+                  disabled={!draft.trim() && attachments.length === 0}
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </Button>
+              </div>
+              </div>
             </div>
           </div>
         </div>

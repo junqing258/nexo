@@ -21,7 +21,7 @@ export default defineConfig({
     ],
     build: {
       rollupOptions: {
-        external: ["node:sqlite", "@openai/codex-sdk", "@anthropic-ai/claude-agent-sdk"],
+        external: ["node:sqlite", "@openai/codex-sdk", "@anthropic-ai/claude-agent-sdk", "sherpa-onnx-node"],
       },
     },
   },

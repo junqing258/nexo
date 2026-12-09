@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RuntimeEvent, RuntimeExecutionInput } from "@nexo/runtime-core";
 import { CodexRuntimeAdapter } from "../index.js";
@@ -220,5 +223,71 @@ describe("@nexo/runtime-codex CodexRuntimeAdapter", () => {
       ok: false,
       outputSummary: "ERROR: MCP tool call requires approval, but approval policy is never",
     });
+  });
+
+  it("reads authoritative context usage and window from Codex session JSONL when available", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "nexo-codex-ctx-"));
+    try {
+      const sessionDir = path.join(tmpHome, ".codex", "sessions", "2026", "12", "09");
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, "rollout-2026-12-09-thread-ctx-1.jsonl"),
+        [
+          JSON.stringify({
+            type: "event_msg",
+            payload: {
+              type: "token_count",
+              info: {
+                last_token_usage: {
+                  input_tokens: 33500,
+                  cached_input_tokens: 28000,
+                  output_tokens: 150,
+                  total_tokens: 33650,
+                },
+                model_context_window: 258400,
+              },
+            },
+          }),
+        ].join("\n"),
+        "utf8"
+      );
+
+      const adapter = new CodexRuntimeAdapter({
+        sessionHomeDir: tmpHome,
+        sdkFactory: () => ({
+          startThread: () => ({
+            id: "thread-ctx-1",
+            runStreamed: async () => ({
+              events: (async function* () {
+                yield { type: "thread.started", thread_id: "thread-ctx-1" };
+                yield {
+                  type: "turn.completed",
+                  usage: { input_tokens: 668000, output_tokens: 1700 },
+                };
+              })(),
+            }),
+          }),
+          resumeThread: () => {
+            throw new Error("should not resume");
+          },
+        }),
+      });
+
+      const events: RuntimeEvent[] = [];
+      for await (const ev of adapter.execute(makeInput())) {
+        events.push(ev);
+      }
+
+      const usage = events.find((e) => e.type === "usage_report");
+      expect(usage).toMatchObject({
+        type: "usage_report",
+        inputTokens: 668000,
+        outputTokens: 1700,
+        contextUsedTokens: 33650,
+        contextWindowTokens: 258400,
+      });
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
   });
 });
