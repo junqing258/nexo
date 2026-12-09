@@ -126,9 +126,21 @@ export interface MessageToolStep {
   ok?: boolean;
 }
 
+export type AttachmentKind = "image" | "text" | "binary";
+
+export interface MessageAttachment {
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+  mimeType: string;
+  kind: AttachmentKind;
+}
+
 export interface MessageMetadata {
   thinking?: string;
   toolSteps?: MessageToolStep[];
+  attachments?: MessageAttachment[];
   branch?: string;
   commitSha?: string;
   approvalId?: string;
@@ -188,6 +200,23 @@ export interface ExecutionRun {
   errorSummary: string | null;
   startedAt: number;
   finishedAt: number | null;
+}
+
+export interface SessionLogEntry {
+  lineNumber: number;
+  timestamp: string | null;
+  kind: "meta" | "message" | "tool_call" | "tool_result" | "error" | "event";
+  title: string;
+  detail: string;
+  ok?: boolean;
+}
+
+export interface RunLogDetail {
+  run: ExecutionRun;
+  agentName: string;
+  logFilePath: string | null;
+  entries: SessionLogEntry[];
+  messageToolSteps: MessageToolStep[];
 }
 
 export interface MemoryEntry {

@@ -748,6 +748,27 @@ export class NexoDatabase {
     return Number(row.total ?? 0);
   }
 
+  getExecutionRun(runId: string): ExecutionRun | null {
+    const row = this.db.prepare("SELECT * FROM execution_runs WHERE id = ?").get(runId) as SqlRow | undefined;
+    return row ? mapRun(row) : null;
+  }
+
+  listExecutionRuns(teamId: string, opts?: { agentId?: string; limit?: number }): ExecutionRun[] {
+    const limit = opts?.limit ?? 50;
+    if (opts?.agentId) {
+      const rows = this.db
+        .prepare(
+          "SELECT * FROM execution_runs WHERE team_id = ? AND agent_id = ? ORDER BY started_at DESC LIMIT ?"
+        )
+        .all(teamId, opts.agentId, limit) as SqlRow[];
+      return rows.map(mapRun);
+    }
+    const rows = this.db
+      .prepare("SELECT * FROM execution_runs WHERE team_id = ? ORDER BY started_at DESC LIMIT ?")
+      .all(teamId, limit) as SqlRow[];
+    return rows.map(mapRun);
+  }
+
   getTeamMetricsSummary(teamId: string): TeamMetricsSummary {
     const agg = this.db
       .prepare(

@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { Brain, FolderOpen, GitBranch, ListTodo, Pencil, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
+import {
+  Brain,
+  ChevronRight,
+  FolderOpen,
+  GitBranch,
+  ListTodo,
+  Pencil,
+  RefreshCw,
+  ScrollText,
+  ShieldAlert,
+  Trash2,
+  X,
+} from "lucide-react";
+import type { RunLogDetail } from "@nexo/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +29,7 @@ export function InspectorDrawer() {
     tasks,
     memories,
     pendingApprovals,
+    executionRuns,
     ccSwitchStatus,
     selectedAgentId,
     inspectorOpen,
@@ -26,6 +40,7 @@ export function InspectorDrawer() {
     updateAgentSubagents,
     deleteAgent,
     decideApproval,
+    refreshRuns,
     activeTeamId,
     selectTeam,
   } = useNexoStore();
@@ -38,6 +53,10 @@ export function InspectorDrawer() {
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [logAgentFilter, setLogAgentFilter] = useState<string>("all");
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [runDetail, setRunDetail] = useState<RunLogDetail | null>(null);
+  const [loadingRunDetail, setLoadingRunDetail] = useState(false);
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? agents[0];
   const agentsById = new Map(agents.map((a) => [a.id, a]));
@@ -49,10 +68,32 @@ export function InspectorDrawer() {
     void window.nexo.workspace.getDiff(selectedAgent.id).then(setDiffState);
   }, [inspectorOpen, inspectorTab, selectedAgent?.id]);
 
+  useEffect(() => {
+    if (!inspectorOpen || inspectorTab !== "logs" || !activeTeamId) return;
+    void refreshRuns(activeTeamId);
+  }, [inspectorOpen, inspectorTab, activeTeamId]);
+
+  useEffect(() => {
+    if (!selectedRunId || !window.nexo.logs?.getRunDetail) {
+      setRunDetail(null);
+      return;
+    }
+    setLoadingRunDetail(true);
+    void window.nexo.logs
+      .getRunDetail(selectedRunId)
+      .then(setRunDetail)
+      .finally(() => setLoadingRunDetail(false));
+  }, [selectedRunId]);
+
   if (!inspectorOpen) return null;
 
+  const filteredRuns =
+    logAgentFilter === "all"
+      ? executionRuns
+      : executionRuns.filter((r) => r.agentId === logAgentFilter);
+
   return (
-    <aside className="flex h-full w-[400px] shrink-0 flex-col border-l border-hairline bg-surface-panel">
+    <aside className="flex h-full w-[440px] shrink-0 flex-col border-l border-hairline bg-surface-panel">
       <div className="flex items-center justify-between border-b border-hairline bg-canvas px-5 py-3.5">
         <span className="text-[13px] font-medium tracking-[-0.01em] text-ink">工作区详情</span>
         <Button
@@ -86,9 +127,13 @@ export function InspectorDrawer() {
               <Brain className="h-3.5 w-3.5" />
               记忆 ({memories.length})
             </TabsTrigger>
-            <TabsTrigger value="approvals" className="flex-1 gap-1.5">
+            <TabsTrigger value="approvals" className="flex-1 gap-1 px-1.5 text-[12px]">
               <ShieldAlert className="h-3.5 w-3.5" />
               审批 ({pendingApprovals.length})
+            </TabsTrigger>
+            <TabsTrigger value="logs" className="flex-1 gap-1 px-1.5 text-[12px]">
+              <ScrollText className="h-3.5 w-3.5" />
+              日志
             </TabsTrigger>
           </TabsList>
         </div>
@@ -381,6 +426,251 @@ export function InspectorDrawer() {
                   </CardContent>
                 </Card>
               ))
+            )}
+          </TabsContent>
+
+          <TabsContent value="logs" className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setLogAgentFilter("all")}
+                  className={cn(
+                    "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                    logAgentFilter === "all"
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-soft-cloud text-graphite hover:text-ink"
+                  )}
+                >
+                  全部 ({executionRuns.length})
+                </button>
+                {agents.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setLogAgentFilter(a.id)}
+                    className={cn(
+                      "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                      logAgentFilter === a.id
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-soft-cloud text-graphite hover:text-ink"
+                    )}
+                  >
+                    {a.name}
+                  </button>
+                ))}
+              </div>
+              <Button
+                size="icon"
+                variant="secondary"
+                className="h-7 w-7 shrink-0"
+                title="刷新执行日志"
+                onClick={() => {
+                  if (activeTeamId) void refreshRuns(activeTeamId);
+                  if (selectedRunId) {
+                    setLoadingRunDetail(true);
+                    void window.nexo.logs
+                      .getRunDetail(selectedRunId)
+                      .then(setRunDetail)
+                      .finally(() => setLoadingRunDetail(false));
+                  }
+                }}
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+
+            {filteredRuns.length === 0 ? (
+              <div className="rounded-[6px] border border-hairline bg-soft-cloud/60 px-4 py-10 text-center text-xs text-steel">
+                暂无执行日志记录
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {filteredRuns.map((run) => {
+                  const agent = agentsById.get(run.agentId);
+                  const isExpanded = selectedRunId === run.id;
+                  const startedStr = new Date(run.startedAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  });
+                  const durationStr =
+                    run.durationMs !== null ? `${(run.durationMs / 1000).toFixed(1)}s` : "进行中";
+
+                  return (
+                    <Card key={run.id} className={cn(isExpanded && "border-ink/35")}>
+                      <CardHeader className="pb-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRunId(isExpanded ? null : run.id)}
+                          className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <ChevronRight
+                              className={cn(
+                                "h-3.5 w-3.5 shrink-0 text-steel transition-transform",
+                                isExpanded && "rotate-90 text-ink"
+                              )}
+                            />
+                            <CardTitle className="truncate text-[13px]">
+                              {agent?.name ?? run.agentId}
+                            </CardTitle>
+                            <Badge variant="code" className="text-[10px]">
+                              {run.runtime === "claude" ? "Claude" : "Codex"}
+                            </Badge>
+                          </div>
+                          <Badge
+                            variant={
+                              run.status === "failed" || run.status === "timeout"
+                                ? "destructive"
+                                : run.status === "completed"
+                                  ? "secondary"
+                                  : "outline"
+                            }
+                            className="text-[10px]"
+                          >
+                            {run.status}
+                          </Badge>
+                        </button>
+                      </CardHeader>
+
+                      <CardContent className="space-y-2 text-[11px] text-steel">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span>
+                            {startedStr} · {durationStr}
+                          </span>
+                          <span className="tabular-nums">
+                            {(run.inputTokens / 1000).toFixed(1)}k in / {(run.outputTokens / 1000).toFixed(1)}k out
+                          </span>
+                        </div>
+
+                        {run.runtimeSessionId && (
+                          <div className="truncate font-mono text-[10px] text-graphite">
+                            Session: {run.runtimeSessionId}
+                          </div>
+                        )}
+
+                        {run.errorSummary && (
+                          <div className="rounded-[4px] border border-destructive/30 bg-soft-cloud px-2.5 py-1.5 text-destructive">
+                            {run.errorSummary}
+                          </div>
+                        )}
+
+                        {isExpanded && (
+                          <div className="mt-2 space-y-2.5 border-t border-hairline pt-2.5">
+                            {loadingRunDetail ? (
+                              <div className="py-2 text-center text-steel">加载原始会话日志中…</div>
+                            ) : runDetail && runDetail.run.id === run.id ? (
+                              <>
+                                {runDetail.logFilePath && (
+                                  <div className="space-y-1.5 rounded-[6px] bg-soft-cloud p-2.5">
+                                    <div className="break-all font-mono text-[10px] text-graphite">
+                                      {runDetail.logFilePath}
+                                    </div>
+                                    <div className="flex gap-1.5">
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-6 px-2 text-[11px]"
+                                        onClick={() =>
+                                          void window.nexo.os.openExternal("finder", runDetail.logFilePath!)
+                                        }
+                                      >
+                                        <FolderOpen className="h-3 w-3" />
+                                        定位日志
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-6 px-2 text-[11px]"
+                                        onClick={() =>
+                                          void window.nexo.os.openExternal("vscode", runDetail.logFilePath!)
+                                        }
+                                      >
+                                        VS Code 打开
+                                      </Button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {runDetail.messageToolSteps.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <div className="font-medium text-ink">
+                                      Nexo 工具调用记录（{runDetail.messageToolSteps.length}）
+                                    </div>
+                                    <div className="max-h-48 space-y-1 overflow-y-auto">
+                                      {runDetail.messageToolSteps.map((step) => (
+                                        <div
+                                          key={step.callId}
+                                          className={cn(
+                                            "rounded-[4px] border px-2 py-1.5",
+                                            step.ok === false
+                                              ? "border-destructive/40 bg-soft-cloud text-destructive"
+                                              : "border-hairline bg-canvas text-charcoal"
+                                          )}
+                                        >
+                                          <div className="flex items-center justify-between gap-1">
+                                            <span className="truncate font-medium">{step.toolName}</span>
+                                            <span>{step.ok === false ? "失败" : "成功"}</span>
+                                          </div>
+                                          {step.outputSummary && (
+                                            <div className="mt-0.5 break-all text-[10px] opacity-90">
+                                              {step.outputSummary}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="space-y-1.5">
+                                  <div className="font-medium text-ink">
+                                    底层引擎原始日志（{runDetail.entries.length} 条）
+                                  </div>
+                                  {runDetail.entries.length === 0 ? (
+                                    <div className="rounded-[4px] bg-soft-cloud px-2.5 py-2 text-steel">
+                                      {runDetail.logFilePath
+                                        ? "未解析到可展示的结构化条目"
+                                        : "未在本机找到对应的原始 JSONL 日志（Demo 模式或会话已清理）"}
+                                    </div>
+                                  ) : (
+                                    <div className="max-h-64 space-y-1.5 overflow-y-auto">
+                                      {runDetail.entries.map((entry) => (
+                                        <div
+                                          key={`${entry.lineNumber}-${entry.title}`}
+                                          className={cn(
+                                            "rounded-[4px] border px-2 py-1.5",
+                                            entry.kind === "error" || entry.ok === false
+                                              ? "border-destructive/40 bg-soft-cloud text-destructive"
+                                              : "border-hairline bg-canvas text-charcoal"
+                                          )}
+                                        >
+                                          <div className="flex items-center justify-between gap-1 font-medium">
+                                            <span className="truncate">
+                                              [L{entry.lineNumber}] {entry.title}
+                                            </span>
+                                            <span className="shrink-0 text-[10px] opacity-70">{entry.kind}</span>
+                                          </div>
+                                          {entry.detail && (
+                                            <pre className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px] opacity-90">
+                                              {entry.detail}
+                                            </pre>
+                                          )}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              </>
+                            ) : null}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
             )}
           </TabsContent>
         </div>

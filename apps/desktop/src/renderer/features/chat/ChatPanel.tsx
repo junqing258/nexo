@@ -5,8 +5,15 @@ import {
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   ExternalLink,
+  Eye,
+  FileCode2,
+  FileText,
   FolderGit2,
+  Image as ImageIcon,
+  PanelLeft,
+  Paperclip,
   Pause,
   Pencil,
   Play,
@@ -16,17 +23,40 @@ import {
   UserCog,
   Users,
   Wrench,
+  X,
 } from "lucide-react";
-import { getAgentStatusLabel, type Agent, type Message } from "@nexo/shared";
+import { getAgentStatusLabel, type Agent, type Message, type MessageAttachment } from "@nexo/shared";
+import { MarkdownContent } from "@/components/MarkdownContent";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Textarea } from "@/components/ui/input";
 import { AgentFormDialog } from "@/features/team/AgentFormDialog";
 import { TeamAgentsDialog } from "@/features/team/TeamAgentsDialog";
-import { getAgentVisualIdentity, resolveAgentIcon } from "@/lib/agentTheme";
+import { formatIpcError, getAgentVisualIdentity, resolveAgentIcon } from "@/lib/agentTheme";
 import { cn } from "@/lib/utils";
 import { useNexoStore } from "@/stores/useNexoStore";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function AttachmentKindIcon({ kind }: { kind: MessageAttachment["kind"] }) {
+  if (kind === "image") return <ImageIcon className="h-3.5 w-3.5 shrink-0 text-graphite" />;
+  if (kind === "text") return <FileCode2 className="h-3.5 w-3.5 shrink-0 text-graphite" />;
+  return <FileText className="h-3.5 w-3.5 shrink-0 text-graphite" />;
+}
 
 function AgentRoleIcon({ agent, index = 0 }: { agent?: Agent; index?: number }) {
   const IconComp = resolveAgentIcon(agent?.avatarIcon ?? "bot");
@@ -43,22 +73,6 @@ function AgentRoleIcon({ agent, index = 0 }: { agent?: Agent; index?: number }) 
     >
       <IconComp className="h-4 w-4 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]" />
     </div>
-  );
-}
-
-function renderHighlightedMentions(content: string) {
-  const parts = content.split(/(@[\p{L}\p{N}_-]+)/gu);
-  return parts.map((part, idx) =>
-    part.startsWith("@") ? (
-      <span
-        key={idx}
-        className="inline-flex items-center rounded-[4px] bg-soft-cloud px-1.5 py-0.5 text-[13px] font-medium text-ink"
-      >
-        {part}
-      </span>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
-    )
   );
 }
 
@@ -95,6 +109,8 @@ export function ChatPanel() {
   const {
     teams,
     activeTeamId,
+    windowMode,
+    detachedTeamIds,
     agents,
     messages,
     pendingApprovals,
@@ -103,6 +119,8 @@ export function ChatPanel() {
     dismissBanner,
     sendHumanMessage,
     decideApproval,
+    openTeamWindow,
+    dockTeamToMainWindow,
     selectedAgentId,
     inspectorOpen,
     setSelectedAgentId,
@@ -110,12 +128,87 @@ export function ChatPanel() {
   } = useNexoStore();
 
   const team = teams.find((t) => t.id === activeTeamId);
+  const isDetachedWindow = windowMode === "detached";
+  const isTeamDetached = Boolean(team && detachedTeamIds.includes(team.id));
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [previewDraft, setPreviewDraft] = useState(false);
+  const [rosterCollapsed, setRosterCollapsed] = useState(false);
   const [showMentionMenu, setShowMentionMenu] = useState(false);
   const [teamAgentsOpen, setTeamAgentsOpen] = useState(false);
   const [agentFormOpen, setAgentFormOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState<Agent | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  const addAttachments = (incoming: MessageAttachment[]) => {
+    if (incoming.length === 0) return;
+    setAttachError(null);
+    setAttachments((prev) => {
+      const seen = new Set(prev.map((a) => a.path));
+      const merged = [...prev];
+      for (const item of incoming) {
+        if (!seen.has(item.path)) {
+          seen.add(item.path);
+          merged.push(item);
+        }
+      }
+      return merged;
+    });
+  };
+
+  const ingestFileList = async (files: FileList | File[]) => {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+    setAttachError(null);
+
+    const diskPaths: string[] = [];
+    const memoryFiles: File[] = [];
+
+    for (const file of fileArray) {
+      const localPath = window.nexo.os.getPathForFile?.(file) ?? "";
+      if (localPath) {
+        diskPaths.push(localPath);
+      } else {
+        memoryFiles.push(file);
+      }
+    }
+
+    try {
+      const collected: MessageAttachment[] = [];
+      if (diskPaths.length > 0) {
+        const inspected = await window.nexo.os.inspectFiles(diskPaths);
+        collected.push(...inspected);
+      }
+      for (const file of memoryFiles) {
+        const base64 = await readFileAsBase64(file);
+        const saved = await window.nexo.os.saveClipboardAttachment({
+          name: file.name || "attachment",
+          mimeType: file.type || "application/octet-stream",
+          base64,
+        });
+        collected.push(saved);
+      }
+      addAttachments(collected);
+    } catch (err) {
+      setAttachError(formatIpcError(err));
+    }
+  };
+
+  const handlePickFiles = async () => {
+    setAttachError(null);
+    try {
+      const picked = await window.nexo.os.pickFiles();
+      addAttachments(picked);
+    } catch (err) {
+      setAttachError(formatIpcError(err));
+    }
+  };
+
+  const handleRemoveAttachment = (id: string) => {
+    setAttachments((prev) => prev.filter((a) => a.id !== id));
+  };
 
   const openCreateAgent = () => {
     setEditingAgent(null);
@@ -129,10 +222,43 @@ export function ChatPanel() {
 
   const agentsById = new Map(agents.map((a) => [a.id, a]));
   const streamingList = Object.values(streamingByAgent);
+  const streamingLength = streamingList.reduce((acc, s) => acc + s.text.length, 0);
+  const runningCount = agents.filter((a) => a.status === "running").length;
+  const waitingCount = agents.filter((a) => a.status === "waiting").length;
+  const errorCount = agents.filter((a) => a.status === "error").length;
+  const rosterSummary =
+    runningCount > 0
+      ? `${runningCount} 执行中`
+      : waitingCount > 0
+        ? `${waitingCount} 等待中`
+        : errorCount > 0
+          ? `${errorCount} 异常`
+          : `${agents.length} 成员`;
+  const rosterDotStatus: Agent["status"] =
+    runningCount > 0
+      ? "running"
+      : errorCount > 0
+        ? "error"
+        : waitingCount > 0
+          ? "waiting"
+          : agents.length > 0 && agents.every((a) => a.status === "paused")
+            ? "paused"
+            : "idle";
+
+  useEffect(() => {
+    setAttachments([]);
+    setAttachError(null);
+  }, [activeTeamId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length, streamingList.length]);
+
+  useEffect(() => {
+    if (streamingLength > 0) {
+      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+    }
+  }, [streamingLength]);
 
   if (!team) {
     return (
@@ -143,11 +269,15 @@ export function ChatPanel() {
   }
 
   const handleSend = async () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() && attachments.length === 0) return;
     const text = draft;
+    const outgoingAttachments = attachments;
     setDraft("");
+    setAttachments([]);
+    setAttachError(null);
+    setPreviewDraft(false);
     setShowMentionMenu(false);
-    await sendHumanMessage(text);
+    await sendHumanMessage(text, { attachments: outgoingAttachments });
   };
 
   const handleInsertMention = (agentName: string) => {
@@ -156,8 +286,44 @@ export function ChatPanel() {
     setShowMentionMenu(false);
   };
 
+  const handleDragOver = (e: React.DragEvent) => {
+    if (Array.from(e.dataTransfer.types).includes("Files")) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (!isDraggingFiles) setIsDraggingFiles(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget === e.target) {
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDraggingFiles(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void ingestFileList(e.dataTransfer.files);
+    }
+  };
+
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col bg-surface-chat">
+    <div
+      className="relative flex h-full min-w-0 flex-1 flex-col bg-surface-chat"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {isDraggingFiles && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-canvas/85 backdrop-blur-[2px]">
+          <div className="rounded-[12px] border-2 border-dashed border-ink/40 bg-soft-cloud px-8 py-6 text-center space-y-1.5">
+            <Paperclip className="mx-auto h-5 w-5 text-ink" />
+            <div className="text-sm font-medium text-ink">释放鼠标以添加文件附件</div>
+            <div className="text-xs text-graphite">支持代码、文档、日志与图片文件</div>
+          </div>
+        </div>
+      )}
       {/* Editorial Team Header */}
       <div className="flex items-center justify-between gap-4 border-b border-hairline bg-canvas px-6 py-4">
         <div className="flex min-w-0 items-center gap-3.5">
@@ -202,17 +368,62 @@ export function ChatPanel() {
             <FolderGit2 className="h-3.5 w-3.5" />
             打开仓库
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void window.nexo.team.openInNewWindow(team.id)}
-            title="在新桌面窗体中打开"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            独立窗体
-          </Button>
+          {isDetachedWindow ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void dockTeamToMainWindow(team.id)}
+              title="关闭此独立窗体并返回主窗口"
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+              收回主窗体
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void openTeamWindow(team.id)}
+              title={isTeamDetached ? "切换到已打开的独立窗体" : "在独立单团队窗体中打开"}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {isTeamDetached ? "聚焦独立窗体" : "独立窗体"}
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* Detached Window Status Strip in Main Window */}
+      {!isDetachedWindow && isTeamDetached && (
+        <div
+          data-testid="detached-team-banner"
+          className="flex items-center justify-between gap-3 border-b border-hairline bg-soft-cloud/80 px-6 py-2 text-xs text-graphite"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-ink" />
+            <span className="truncate text-ink">
+              此团队已在独立窗体中打开，消息与 Agent 状态实时同步
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="h-6 px-2.5 text-xs"
+              onClick={() => void openTeamWindow(team.id)}
+            >
+              聚焦窗体
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2.5 text-xs"
+              onClick={() => void dockTeamToMainWindow(team.id)}
+            >
+              收回主窗体
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Monochrome Guardrail Notice Band */}
       {bannerNotice && (
@@ -227,8 +438,141 @@ export function ChatPanel() {
         </div>
       )}
 
-      {/* Message Timeline */}
-      <div className="flex-1 overflow-y-auto px-6 py-6">
+      {/* Message Timeline with Top-Right Floating Team Status Panel */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {/* Top-Right Floating Live Agent Status Roster */}
+        <div className="pointer-events-none absolute right-4 top-3 z-20 flex justify-end">
+          {rosterCollapsed ? (
+            <button
+              type="button"
+              data-testid="team-status-floating-panel"
+              onClick={() => setRosterCollapsed(false)}
+              aria-label="展开团队状态浮窗"
+              title="展开团队状态浮窗"
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-hairline bg-canvas/92 px-3 py-1.5 text-xs text-ink shadow-lift backdrop-blur-md transition-colors hover:border-ink/30 cursor-pointer"
+            >
+              <span className="flex items-center gap-1">
+                {agents.length > 0 ? (
+                  agents.slice(0, 6).map((agent) => <StatusDot key={agent.id} status={agent.status} />)
+                ) : (
+                  <StatusDot status="idle" />
+                )}
+              </span>
+              <span className="font-medium">团队状态</span>
+              <span className="text-steel">· {rosterSummary}</span>
+              <ChevronDown className="h-3.5 w-3.5 text-steel" />
+            </button>
+          ) : (
+            <div
+              data-testid="team-status-floating-panel"
+              className="pointer-events-auto w-[264px] max-w-[calc(100%-2rem)] overflow-hidden rounded-[10px] border border-hairline bg-canvas/92 shadow-modal backdrop-blur-md"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <StatusDot status={rosterDotStatus} />
+                  <span className="text-xs font-medium text-ink">团队状态</span>
+                  <span className="truncate text-[11px] text-steel">{rosterSummary}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRosterCollapsed(true)}
+                  aria-label="收起团队状态浮窗"
+                  title="收起团队状态浮窗"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="max-h-[240px] overflow-y-auto p-1.5 space-y-0.5">
+                {agents.length === 0 ? (
+                  <div className="px-2.5 py-2 text-center text-[11px] text-steel">暂无团队成员</div>
+                ) : (
+                  agents.map((agent) => {
+                    const isInspected = inspectorOpen && selectedAgentId === agent.id;
+                    return (
+                      <div
+                        key={agent.id}
+                        title={`${agent.name} · ${agent.runtime === "claude" ? "Claude Code" : "Codex"} · 点击查看工作区`}
+                        onClick={() => {
+                          setSelectedAgentId(agent.id);
+                          setInspectorTab("diff");
+                        }}
+                        className={cn(
+                          "group flex cursor-pointer items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 transition-colors duration-150",
+                          isInspected ? "bg-soft-cloud" : "hover:bg-soft-cloud/75"
+                        )}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <StatusDot status={agent.status} />
+                          <span className="truncate text-xs font-medium text-ink">{agent.name}</span>
+                          {agent.isCoordinator && (
+                            <Badge variant="code" className="px-1.5 py-0 text-[9px]">
+                              {agent.role === "chief" ? "Chief" : "Lead"}
+                            </Badge>
+                          )}
+                          <span className="shrink-0 text-[10px] text-steel">
+                            {agent.runtime === "claude" ? "Claude" : "Codex"}
+                          </span>
+                          {(agent.queueDepth ?? 0) > 0 && (
+                            <span className="shrink-0 text-[10px] text-steel">· 排队 {agent.queueDepth}</span>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <div className="hidden items-center gap-0.5 group-hover:flex">
+                            <button
+                              type="button"
+                              className="flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
+                              title="编辑 Agent"
+                              aria-label={`编辑 ${agent.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditAgent(agent);
+                              }}
+                            >
+                              <Pencil className="h-2.5 w-2.5" />
+                            </button>
+                            {agent.status === "paused" ? (
+                              <button
+                                type="button"
+                                className="flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
+                                title="恢复 Agent"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void window.nexo.agent.resume(agent.id);
+                                }}
+                              >
+                                <Play className="h-2.5 w-2.5" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="flex h-5 w-5 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
+                                title="暂停 Agent"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void window.nexo.agent.pause(agent.id);
+                                }}
+                              >
+                                <Pause className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+                          </div>
+                          <span className={cn("text-[11px] font-medium", statusTextColor(agent.status))}>
+                            {getAgentStatusLabel(agent)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto max-w-3xl space-y-6">
           {/* OpenAI Editorial Empty State: Tight Display Type + 6px Story Cards with Gradient Mesh Artwork */}
           {messages.length === 0 && streamingList.length === 0 && (
@@ -352,13 +696,15 @@ export function ChatPanel() {
                   </div>
                   <div className="rounded-[6px] border border-ink/25 bg-canvas px-4 py-3.5 text-[15px] leading-[1.65] tracking-[-0.01em] text-charcoal">
                     {stream.thinking && (
-                      <p className="mb-2.5 rounded-[4px] bg-soft-cloud px-3 py-2 text-xs text-steel">
+                      <p className="mb-2.5 rounded-[4px] bg-soft-cloud px-3 py-2 text-xs text-steel whitespace-pre-wrap">
                         {stream.thinking}
                       </p>
                     )}
-                    <p className="whitespace-pre-wrap">
-                      {renderHighlightedMentions(stream.text || "正在思考并调用工具…")}
-                    </p>
+                    {stream.text ? (
+                      <MarkdownContent content={stream.text} streaming />
+                    ) : (
+                      <p className="text-steel">正在思考并调用工具…</p>
+                    )}
                     {stream.toolSteps.length > 0 && (
                       <div className="mt-3 space-y-1.5 border-t border-hairline pt-2.5">
                         {stream.toolSteps.map((step) => (
@@ -417,85 +763,6 @@ export function ChatPanel() {
           <div ref={bottomRef} />
         </div>
       </div>
-
-      {/* Bottom Live Agent Status Roster — Quiet Hairline Rows */}
-      <div className="border-t border-hairline bg-canvas px-6 py-2.5">
-        <div className="mx-auto max-w-3xl space-y-0.5">
-          {agents.map((agent) => {
-            const isInspected = inspectorOpen && selectedAgentId === agent.id;
-            return (
-              <div
-                key={agent.id}
-                onClick={() => {
-                  setSelectedAgentId(agent.id);
-                  setInspectorTab("diff");
-                }}
-                className={cn(
-                  "group flex cursor-pointer items-center justify-between rounded-[6px] px-3 py-1.5 transition-colors duration-150",
-                  isInspected ? "bg-soft-cloud" : "hover:bg-soft-cloud/70"
-                )}
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <StatusDot status={agent.status} />
-                  <span className="text-[13px] font-medium text-ink">{agent.name}</span>
-                  {agent.isCoordinator && (
-                    <Badge variant="code" className="text-[10px]">
-                      {agent.role === "chief" ? "Chief" : "Lead"}
-                    </Badge>
-                  )}
-                  <span className="text-xs text-steel">
-                    {agent.runtime === "claude" ? "Claude Code" : "Codex"}
-                  </span>
-                  {(agent.queueDepth ?? 0) > 0 && (
-                    <span className="text-[11px] text-steel">· 排队 {agent.queueDepth}</span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2.5">
-                  <div className="hidden items-center gap-1 group-hover:flex">
-                    <button
-                      className="flex h-6 w-6 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
-                      title="编辑 Agent"
-                      aria-label={`编辑 ${agent.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openEditAgent(agent);
-                      }}
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </button>
-                    {agent.status === "paused" ? (
-                      <button
-                        className="flex h-6 w-6 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
-                        title="恢复 Agent"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void window.nexo.agent.resume(agent.id);
-                        }}
-                      >
-                        <Play className="h-3 w-3" />
-                      </button>
-                    ) : (
-                      <button
-                        className="flex h-6 w-6 items-center justify-center rounded-full bg-canvas text-ink transition-colors hover:bg-hairline cursor-pointer"
-                        title="暂停 Agent"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void window.nexo.agent.pause(agent.id);
-                        }}
-                      >
-                        <Pause className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                  <span className={cn("text-xs font-medium", statusTextColor(agent.status))}>
-                    {getAgentStatusLabel(agent)}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
       </div>
 
       {/* OpenAI Signature Floating Search-Pill Composer */}
@@ -527,33 +794,116 @@ export function ChatPanel() {
             </div>
           )}
 
-          <div className="flex items-end gap-2.5 rounded-[28px] border border-hairline bg-surface-input px-4 py-2 shadow-lift transition-shadow duration-150 focus-within:ring-2 focus-within:ring-focus-ring">
-            <Textarea
-              value={draft}
-              rows={2}
-              className="border-0 bg-transparent px-1 py-1.5 text-[15px] leading-[1.5] shadow-none focus-visible:ring-0"
-              placeholder="输入需求目标（未 @ 时自动交由默认协调者拆解，输入 @ 可直达任意 Agent）..."
-              onChange={(e) => {
-                const val = e.target.value;
-                setDraft(val);
-                setShowMentionMenu(val.endsWith("@"));
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-            />
-            <Button
-              size="default"
-              className="h-9 shrink-0 px-4"
-              onClick={() => void handleSend()}
-              disabled={!draft.trim()}
-            >
-              <ArrowUp className="h-3.5 w-3.5" />
-              发送
-            </Button>
+          {attachError && (
+            <div className="mb-2 flex items-center justify-between rounded-[6px] border border-destructive/30 bg-soft-cloud px-3 py-1.5 text-xs text-destructive">
+              <span>{attachError}</span>
+              <button
+                type="button"
+                onClick={() => setAttachError(null)}
+                className="ml-2 text-graphite hover:text-ink cursor-pointer"
+                aria-label="关闭附件错误提示"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          <div className="rounded-[24px] border border-hairline bg-surface-input px-3.5 py-2 shadow-lift transition-shadow duration-150 focus-within:ring-2 focus-within:ring-focus-ring">
+            {attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5 border-b border-hairline pb-2">
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    title={att.path}
+                    className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-hairline bg-soft-cloud px-2.5 py-1 text-xs text-ink"
+                  >
+                    <AttachmentKindIcon kind={att.kind} />
+                    <span className="truncate font-medium">{att.name}</span>
+                    <span className="shrink-0 text-[10px] text-steel">{formatBytes(att.size)}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAttachment(att.id)}
+                      className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-steel transition-colors hover:bg-hairline hover:text-ink cursor-pointer"
+                      aria-label={`移除附件 ${att.name}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={() => void handlePickFiles()}
+                title="添加文件附件（也支持拖拽或粘贴文件/截图）"
+                aria-label="添加文件"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-steel transition-colors hover:bg-soft-cloud hover:text-ink cursor-pointer"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+              {previewDraft ? (
+                <div className="min-h-[60px] max-h-56 flex-1 overflow-y-auto px-1 py-1.5 text-[15px] leading-[1.55] text-ink">
+                  {draft.trim() ? (
+                    <MarkdownContent content={draft} />
+                  ) : (
+                    <span className="text-mute">暂无可预览的 Markdown 内容</span>
+                  )}
+                </div>
+              ) : (
+                <Textarea
+                  value={draft}
+                  rows={2}
+                  className="border-0 bg-transparent px-1 py-1.5 text-[15px] leading-[1.5] shadow-none focus-visible:ring-0"
+                  placeholder="输入需求目标（支持 Markdown 与文件拖拽/粘贴，未 @ 时交由默认协调者，输入 @ 直达任意 Agent）..."
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDraft(val);
+                    setShowMentionMenu(val.endsWith("@"));
+                  }}
+                  onPaste={(e) => {
+                    if (e.clipboardData.files && e.clipboardData.files.length > 0) {
+                      e.preventDefault();
+                      void ingestFileList(e.clipboardData.files);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewDraft((prev) => !prev);
+                  setShowMentionMenu(false);
+                }}
+                disabled={!draft.trim() && !previewDraft}
+                title={previewDraft ? "返回编辑" : "预览 Markdown"}
+                aria-label={previewDraft ? "返回编辑" : "预览 Markdown"}
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-steel transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40",
+                  previewDraft
+                    ? "bg-soft-cloud text-ink border-hairline"
+                    : "hover:bg-soft-cloud hover:text-ink"
+                )}
+              >
+                {previewDraft ? <Pencil className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+              <Button
+                size="default"
+                className="h-9 shrink-0 px-4"
+                onClick={() => void handleSend()}
+                disabled={!draft.trim() && attachments.length === 0}
+              >
+                <ArrowUp className="h-3.5 w-3.5" />
+                发送
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -585,6 +935,7 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
   }
 
   if (message.senderType === "human") {
+    const msgAttachments = message.metadata.attachments ?? [];
     return (
       <div className="flex items-start gap-3.5">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
@@ -592,8 +943,25 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
         </div>
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="text-[13px] font-medium text-ink">用户</div>
-          <div className="rounded-[6px] bg-soft-cloud px-4 py-3 text-[15px] leading-[1.6] tracking-[-0.01em] text-ink whitespace-pre-wrap">
-            {renderHighlightedMentions(message.content)}
+          <div className="rounded-[6px] bg-soft-cloud px-4 py-3 text-[15px] leading-[1.6] tracking-[-0.01em] text-ink space-y-2.5">
+            {message.content && <MarkdownContent content={message.content} variant="human" />}
+            {msgAttachments.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {msgAttachments.map((att) => (
+                  <button
+                    key={att.id}
+                    type="button"
+                    title={`点击定位文件：${att.path}`}
+                    onClick={() => void window.nexo.os.openExternal("finder", att.path)}
+                    className="inline-flex max-w-[260px] items-center gap-1.5 rounded-[6px] border border-hairline bg-canvas px-2.5 py-1 text-xs text-ink transition-colors hover:border-ink/35 cursor-pointer"
+                  >
+                    <AttachmentKindIcon kind={att.kind} />
+                    <span className="truncate font-medium">{att.name}</span>
+                    <span className="shrink-0 text-[10px] text-steel">{formatBytes(att.size)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -619,7 +987,7 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
         </div>
 
         <div className="rounded-[6px] border border-hairline bg-canvas px-4 py-3.5 text-[15px] leading-[1.65] tracking-[-0.01em] text-charcoal">
-          <p className="whitespace-pre-wrap">{renderHighlightedMentions(message.content)}</p>
+          <MarkdownContent content={message.content} />
 
           {toolSteps.length > 0 && (
             <Collapsible className="mt-3 border-t border-hairline pt-2.5">

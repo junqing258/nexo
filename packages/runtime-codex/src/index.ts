@@ -5,10 +5,14 @@ import {
   type RuntimeExecutionInput,
 } from "@nexo/runtime-core";
 
+export type CodexUserInput =
+  | { type: "text"; text: string }
+  | { type: "local_image"; path: string };
+
 export interface CodexSdkThread {
   id: string | null;
   runStreamed(
-    prompt: string,
+    prompt: string | CodexUserInput[],
     options?: { signal?: AbortSignal }
   ): Promise<{ events: AsyncIterable<Record<string, unknown>> }>;
 }
@@ -27,6 +31,34 @@ function summarizeFileChanges(item: Record<string, unknown>): string {
     .map((c) => `${String(c.kind ?? "update")}: ${String(c.path ?? "")}`)
     .join(", ")
     .slice(0, 180);
+}
+
+function extractCodexToolOutput(item: Record<string, unknown>): string {
+  if (item.error && typeof item.error === "object" && "message" in item.error) {
+    return `ERROR: ${String((item.error as { message?: unknown }).message ?? "")}`;
+  }
+  if (typeof item.aggregated_output === "string" && item.aggregated_output.length > 0) {
+    return item.aggregated_output;
+  }
+  if (typeof item.result === "string") {
+    return item.result;
+  }
+  if (item.result && typeof item.result === "object") {
+    const resObj = item.result as { content?: unknown };
+    if (Array.isArray(resObj.content)) {
+      const text = resObj.content
+        .map((c) =>
+          c && typeof c === "object" && "text" in c && typeof (c as { text?: unknown }).text === "string"
+            ? (c as { text: string }).text
+            : ""
+        )
+        .filter(Boolean)
+        .join("\n");
+      if (text) return text;
+    }
+    return JSON.stringify(item.result);
+  }
+  return "";
 }
 
 /**
@@ -80,6 +112,7 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
               http_headers: {
                 Authorization: `Bearer ${input.mcpAuthToken}`,
               },
+              default_tools_approval_mode: "approve",
             },
           },
         },
@@ -114,7 +147,15 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
       const skillsSection = buildSkillsPromptSection(input.allowedSkills, input.resolvedSkills);
       const effectiveSystemPrompt = skillsSection ? `${input.systemPrompt}\n${skillsSection}` : input.systemPrompt;
       const fullPrompt = `${effectiveSystemPrompt}\n\n---\n\n${input.prompt}`;
-      const { events } = await thread.runStreamed(fullPrompt, { signal: controller.signal });
+      const imageAttachments = (input.attachments ?? []).filter((a) => a.kind === "image");
+      const threadInput: string | CodexUserInput[] =
+        imageAttachments.length > 0
+          ? [
+              { type: "text", text: fullPrompt },
+              ...imageAttachments.map((img) => ({ type: "local_image" as const, path: img.path })),
+            ]
+          : fullPrompt;
+      const { events } = await thread.runStreamed(threadInput, { signal: controller.signal });
 
       let resolvedSessionId = validResumeId ?? thread.id ?? "";
       let finalText = "";
@@ -174,7 +215,7 @@ export class CodexRuntimeAdapter implements AgentRuntimeAdapter {
                 ? `[subagent] ${String(item.tool ?? item.agent_role ?? itemType)}`
                 : String(item.tool ?? item.command ?? itemType),
               ok: item.status !== "failed",
-              outputSummary: String(item.aggregated_output ?? item.result ?? "").slice(0, 200),
+              outputSummary: extractCodexToolOutput(item).slice(0, 200),
             };
           } else if (itemType === "file_change") {
             const summary = summarizeFileChanges(item);

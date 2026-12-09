@@ -1,4 +1,4 @@
-import type { AccessMode, RuntimeKind, SkillDefinition } from "@nexo/shared";
+import type { AccessMode, MessageAttachment, RuntimeKind, SkillDefinition } from "@nexo/shared";
 
 export interface RuntimeExecutionInput {
   runId: string;
@@ -21,6 +21,7 @@ export interface RuntimeExecutionInput {
   codexConfig?: Record<string, unknown>;
   allowedSkills: string[];
   resolvedSkills?: SkillDefinition[];
+  attachments?: MessageAttachment[];
   additionalDirectories?: string[];
   timeoutSeconds: number;
   abortSignal: AbortSignal;

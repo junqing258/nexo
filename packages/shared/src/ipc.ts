@@ -5,12 +5,15 @@ import type {
   ApprovalRequest,
   CcSwitchStatus,
   CoordinatorMode,
+  ExecutionRun,
   MemoryEntry,
   Message,
+  MessageAttachment,
   NotificationChannel,
   NotificationChannelConfig,
   NotificationLog,
   NotifyEventType,
+  RunLogDetail,
   RuntimeKind,
   SkillDefinition,
   Task,
@@ -130,11 +133,28 @@ export type EngineStreamEvent =
       team: Team;
       agents: Agent[];
       deletedAgentId?: string;
+    }
+  | {
+      type: "teams.changed";
+      teams: Team[];
+      deletedTeamId?: string;
+    }
+  | {
+      type: "window.detached.changed";
+      detachedTeamIds: string[];
     };
 
 export interface NexoDesktopApi {
   os: {
     pickRepoFolder(): Promise<{ path: string; defaultBranch: string; isGitRepo: boolean } | null>;
+    pickFiles(): Promise<MessageAttachment[]>;
+    inspectFiles(filePaths: string[]): Promise<MessageAttachment[]>;
+    saveClipboardAttachment(input: {
+      name: string;
+      mimeType: string;
+      base64: string;
+    }): Promise<MessageAttachment>;
+    getPathForFile(file: File): string;
     openExternal(target: "vscode" | "cursor" | "terminal" | "finder", targetPath: string): Promise<void>;
   };
   settings: {
@@ -162,6 +182,8 @@ export interface NexoDesktopApi {
     update(teamId: string, patch: UpdateTeamInput): Promise<Team>;
     delete(teamId: string): Promise<void>;
     openInNewWindow(teamId: string): Promise<void>;
+    dockToMainWindow(teamId: string): Promise<void>;
+    listDetachedWindows(): Promise<string[]>;
   };
   agent: {
     create(teamId: string, input: CreateAgentInput): Promise<Agent>;
@@ -177,7 +199,7 @@ export interface NexoDesktopApi {
     sendMessage(
       teamId: string,
       content: string,
-      opts?: { clientMsgId?: string; interruptAgentId?: string }
+      opts?: { clientMsgId?: string; interruptAgentId?: string; attachments?: MessageAttachment[] }
     ): Promise<Message>;
   };
   workspace: {
@@ -192,6 +214,10 @@ export interface NexoDesktopApi {
   };
   metrics: {
     getSummary(teamId: string): Promise<TeamMetricsSummary>;
+  };
+  logs: {
+    listRuns(teamId: string, opts?: { agentId?: string; limit?: number }): Promise<ExecutionRun[]>;
+    getRunDetail(runId: string): Promise<RunLogDetail | null>;
   };
   notifications: {
     listChannels(): Promise<NotificationChannel[]>;

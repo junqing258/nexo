@@ -39,7 +39,7 @@ describe("@nexo/runtime-codex CodexRuntimeAdapter", () => {
             return {
               id: "thread-1",
               runStreamed: async (prompt) => {
-                capturedPrompt = prompt;
+                capturedPrompt = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
                 return {
                   events: (async function* () {
                     yield { type: "thread.started", thread_id: "thread-1" };
@@ -105,9 +105,10 @@ describe("@nexo/runtime-codex CodexRuntimeAdapter", () => {
     }
 
     const cfg = capturedCodexOpts?.config as Record<string, unknown>;
-    const mcpServers = cfg.mcp_servers as Record<string, unknown>;
+    const mcpServers = cfg.mcp_servers as Record<string, Record<string, unknown>>;
     expect(mcpServers.github).toEqual({ url: "https://mcp.github.example/mcp" });
     expect(mcpServers.nexo).toBeTruthy();
+    expect(mcpServers.nexo?.default_tools_approval_mode).toBe("approve");
 
     expect(capturedThreadOpts?.additionalDirectories).toEqual(["/tmp/skills/sql-audit"]);
     expect(capturedPrompt).toContain("SQL 审计");
@@ -126,6 +127,98 @@ describe("@nexo/runtime-codex CodexRuntimeAdapter", () => {
       toolName: "file_change",
       ok: true,
       outputSummary: "update: src/app.ts, add: src/new.ts",
+    });
+  });
+
+  it("passes image attachments as native Codex local_image inputs", async () => {
+    let capturedThreadInput: unknown;
+
+    const adapter = new CodexRuntimeAdapter({
+      sdkFactory: () => ({
+        startThread: () => ({
+          id: "thread-img",
+          runStreamed: async (input) => {
+            capturedThreadInput = input;
+            return {
+              events: (async function* () {
+                yield { type: "thread.started", thread_id: "thread-img" };
+                yield {
+                  type: "item.completed",
+                  item: { id: "m1", type: "agent_message", text: "Analyzed image." },
+                };
+              })(),
+            };
+          },
+        }),
+        resumeThread: () => {
+          throw new Error("should not resume");
+        },
+      }),
+    });
+
+    for await (const _ev of adapter.execute(
+      makeInput({
+        attachments: [
+          {
+            id: "img-1",
+            name: "ui.png",
+            path: "/tmp/ui.png",
+            size: 1024,
+            mimeType: "image/png",
+            kind: "image",
+          },
+        ],
+      })
+    )) {
+      // consume stream
+    }
+
+    expect(Array.isArray(capturedThreadInput)).toBe(true);
+    expect(capturedThreadInput).toEqual([
+      expect.objectContaining({ type: "text" }),
+      { type: "local_image", path: "/tmp/ui.png" },
+    ]);
+  });
+
+  it("captures item.error.message on failed MCP tool calls instead of empty output", async () => {
+    const adapter = new CodexRuntimeAdapter({
+      sdkFactory: () => ({
+        startThread: () => ({
+          id: "thread-err",
+          runStreamed: async () => ({
+            events: (async function* () {
+              yield { type: "thread.started", thread_id: "thread-err" };
+              yield {
+                type: "item.completed",
+                item: {
+                  id: "mcp-1",
+                  type: "mcp_tool_call",
+                  server: "nexo",
+                  tool: "update_task_status",
+                  status: "failed",
+                  error: { message: "MCP tool call requires approval, but approval policy is never" },
+                },
+              };
+            })(),
+          }),
+        }),
+        resumeThread: () => {
+          throw new Error("should not resume");
+        },
+      }),
+    });
+
+    const events: RuntimeEvent[] = [];
+    for await (const ev of adapter.execute(makeInput())) {
+      events.push(ev);
+    }
+
+    const endEv = events.find((e) => e.type === "tool_call_end" && e.callId === "mcp-1");
+    expect(endEv).toMatchObject({
+      type: "tool_call_end",
+      toolName: "update_task_status",
+      ok: false,
+      outputSummary: "ERROR: MCP tool call requires approval, but approval policy is never",
     });
   });
 });

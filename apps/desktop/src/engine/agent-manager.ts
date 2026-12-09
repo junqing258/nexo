@@ -5,8 +5,10 @@ import type { CcSwitchProviderReader } from "@nexo/provider-ccswitch";
 import { ClaudeRuntimeAdapter } from "@nexo/runtime-claude";
 import { CodexRuntimeAdapter } from "@nexo/runtime-codex";
 import {
+  buildAttachmentsPromptSection,
   DemoRuntimeAdapter,
   discoverSkills,
+  extractAttachmentDirectories,
   resolveAgentSkills,
   RuntimeRegistry,
   type RuntimeExecutionInput,
@@ -19,6 +21,7 @@ import {
   type CreateTeamInput,
   type EngineStreamEvent,
   type Message,
+  type MessageAttachment,
   type MessageToolStep,
   type NexoNotificationEvent,
   type RuntimeKind,
@@ -295,19 +298,24 @@ export class AgentManager extends EventEmitter {
   async handleHumanMessage(
     teamId: string,
     content: string,
-    opts?: { clientMsgId?: string; interruptAgentId?: string }
+    opts?: { clientMsgId?: string; interruptAgentId?: string; attachments?: MessageAttachment[] }
   ): Promise<Message> {
     const team = this.db.getTeam(teamId);
     if (!team) throw new Error(`Team not found: ${teamId}`);
     const agents = this.db.listAgents(teamId);
+    const attachments = opts?.attachments ?? [];
+    const normalizedContent =
+      content.trim() ||
+      (attachments.length > 0 ? `已附带 ${attachments.length} 个文件，请查看并处理。` : "");
 
-    const mentioned = parseMentionedAgents(content, agents);
+    const mentioned = parseMentionedAgents(normalizedContent, agents);
     const msg = this.db.appendMessage({
       teamId,
       clientMsgId: opts?.clientMsgId ?? null,
       senderType: "human",
-      content,
+      content: normalizedContent,
       mentions: mentioned.map((a) => a.id),
+      metadata: attachments.length > 0 ? { attachments } : undefined,
     });
     this.emitStream({ type: "message.created", teamId, message: msg });
 
@@ -315,7 +323,7 @@ export class AgentManager extends EventEmitter {
       await this.cancelAgent(opts.interruptAgentId);
     }
 
-    const routing = resolveTargetsForHumanMessage(team, content, agents);
+    const routing = resolveTargetsForHumanMessage(team, normalizedContent, agents);
     if (routing.targetAgentIds.length === 0) {
       if (routing.systemHint) {
         const sysMsg = this.db.appendMessage({
@@ -328,6 +336,11 @@ export class AgentManager extends EventEmitter {
       return msg;
     }
 
+    const attachmentNames = attachments.map((a) => a.name).join(", ");
+    const taskTitle =
+      content.trim().slice(0, 64) ||
+      (attachments.length > 0 ? `附件处理：${attachmentNames}`.slice(0, 64) : "用户指令");
+
     const rootRequestId = msg.id;
     for (const targetAgentId of routing.targetAgentIds) {
       const task = this.db.createTask({
@@ -335,8 +348,8 @@ export class AgentManager extends EventEmitter {
         rootRequestId,
         creatorType: "human",
         assigneeAgentId: targetAgentId,
-        title: content.slice(0, 64),
-        description: content,
+        title: taskTitle,
+        description: normalizedContent,
         hopCount: 0,
       });
       this.emitStream({ type: "task.updated", teamId, task });
@@ -350,8 +363,9 @@ export class AgentManager extends EventEmitter {
           messageId: msg.id,
           taskId: task.id,
           rootRequestId,
-          promptOverride: content,
+          promptOverride: normalizedContent,
           allowAssignTask: true,
+          ...(attachments.length > 0 ? { attachments } : {}),
         },
       });
       this.kickAgentQueue(targetAgentId);
@@ -527,6 +541,11 @@ export class AgentManager extends EventEmitter {
       dataDir: this.dataDir,
     });
     const { matchedSkills, skillDirectories } = resolveAgentSkills(agent.skills, discoveredSkills);
+    const eventAttachments = Array.isArray(event.payload.attachments)
+      ? (event.payload.attachments as MessageAttachment[])
+      : [];
+    const attachmentDirectories = extractAttachmentDirectories(eventAttachments);
+    const additionalDirectories = Array.from(new Set([...skillDirectories, ...attachmentDirectories]));
 
     const execInput: RuntimeExecutionInput = {
       runId,
@@ -549,7 +568,8 @@ export class AgentManager extends EventEmitter {
       codexConfig: resolvedProvider?.codexConfig,
       allowedSkills: agent.skills,
       resolvedSkills: matchedSkills,
-      additionalDirectories: skillDirectories,
+      attachments: eventAttachments,
+      additionalDirectories,
       timeoutSeconds: agent.budgetConfig.timeoutSeconds,
       abortSignal: abortController.signal,
     };
@@ -876,7 +896,11 @@ export class AgentManager extends EventEmitter {
                   const a = m.senderAgentId ? agentsById.get(m.senderAgentId) : undefined;
                   return a ? `${a.name} (${a.runtime === "claude" ? "Claude Code" : "Codex"})` : "Agent";
                 })();
-        lines.push(`- [#${m.seq}] ${sender}: ${m.content}`);
+        const attSuffix =
+          m.metadata.attachments && m.metadata.attachments.length > 0
+            ? ` [附件: ${m.metadata.attachments.map((a) => `${a.name}(${a.path})`).join(", ")}]`
+            : "";
+        lines.push(`- [#${m.seq}] ${sender}: ${m.content}${attSuffix}`);
       }
     }
 
@@ -892,6 +916,14 @@ export class AgentManager extends EventEmitter {
       );
     } else if (typeof event.payload.promptOverride === "string") {
       lines.push("", "## 当前指令", event.payload.promptOverride);
+    }
+
+    const eventAttachments = Array.isArray(event.payload.attachments)
+      ? (event.payload.attachments as MessageAttachment[])
+      : [];
+    const attachmentsSection = buildAttachmentsPromptSection(eventAttachments);
+    if (attachmentsSection) {
+      lines.push(attachmentsSection);
     }
 
     const memoryQuery = task ? `${task.title} ${task.description}` : String(event.payload.promptOverride ?? "");

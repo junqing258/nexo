@@ -132,6 +132,46 @@ describe("Hybrid Routing & Agent Lifecycle", () => {
     db.close();
   });
 
+  it("persists file attachments on human messages including attachment-only sends", async () => {
+    const db = new NexoDatabase(":memory:");
+    const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-att"));
+    const manager = new AgentManager({
+      db,
+      git,
+      secrets: { getApiKey: () => undefined },
+      runtimeMode: "demo",
+    });
+
+    const snap = await manager.createTeam({
+      name: "附件测试团队",
+      repoPath: os.tmpdir(),
+      templateId: "software-dev-team",
+    });
+    // Switch to manual_only so we test message persistence without running background turns
+    db.updateTeam(snap.team.id, { coordinatorMode: "manual_only" });
+
+    const msg = await manager.handleHumanMessage(snap.team.id, "", {
+      attachments: [
+        {
+          id: "att-1",
+          name: "requirements.md",
+          path: "/tmp/requirements.md",
+          size: 512,
+          mimeType: "text/markdown",
+          kind: "text",
+        },
+      ],
+    });
+
+    expect(msg.content).toContain("1 个文件");
+    expect(msg.metadata.attachments).toHaveLength(1);
+    expect(msg.metadata.attachments?.[0]?.name).toBe("requirements.md");
+
+    const stored = db.listMessages(snap.team.id).find((m) => m.id === msg.id);
+    expect(stored?.metadata.attachments?.[0]?.path).toBe("/tmp/requirements.md");
+    db.close();
+  });
+
   it("triggers max_hops circuit breaker and blocks runaway delegation loops", async () => {
     const db = new NexoDatabase(":memory:");
     const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-guard"));

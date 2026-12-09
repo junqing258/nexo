@@ -5,8 +5,10 @@ import type {
   CcSwitchStatus,
   CreateAgentInput,
   EngineStreamEvent,
+  ExecutionRun,
   MemoryEntry,
   Message,
+  MessageAttachment,
   MessageToolStep,
   NotificationChannel,
   NotificationLog,
@@ -37,16 +39,19 @@ interface SettingsStatus {
 interface NexoStore {
   teams: Team[];
   activeTeamId: string | null;
+  windowMode: "main" | "detached";
+  detachedTeamIds: string[];
   agents: Agent[];
   messages: Message[];
   tasks: Task[];
   pendingApprovals: ApprovalRequest[];
   memories: MemoryEntry[];
   metrics: TeamMetricsSummary | null;
+  executionRuns: ExecutionRun[];
   streamingByAgent: Record<string, StreamingDraft>;
   selectedAgentId: string | null;
   inspectorOpen: boolean;
-  inspectorTab: "tasks" | "diff" | "memory" | "approvals";
+  inspectorTab: "tasks" | "diff" | "memory" | "approvals" | "logs";
   settingsStatus: SettingsStatus | null;
   ccSwitchStatus: CcSwitchStatus | null;
   skills: SkillDefinition[];
@@ -54,8 +59,10 @@ interface NexoStore {
   notificationLogs: NotificationLog[];
   bannerNotice: string | null;
 
-  init: (initialTeamId?: string | null) => Promise<void>;
+  init: (initialTeamId?: string | null, opts?: { windowMode?: "main" | "detached" }) => Promise<void>;
   selectTeam: (teamId: string) => Promise<void>;
+  openTeamWindow: (teamId: string) => Promise<void>;
+  dockTeamToMainWindow: (teamId: string) => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshCcSwitch: () => Promise<void>;
   refreshSkills: (teamId?: string) => Promise<void>;
@@ -67,11 +74,15 @@ interface NexoStore {
   updateAgentSubagents: (agentId: string, allowNativeSubagents: boolean) => Promise<void>;
   refreshNotifications: () => Promise<void>;
   refreshMetrics: (teamId: string) => Promise<void>;
-  sendHumanMessage: (content: string, interruptAgentId?: string) => Promise<void>;
+  refreshRuns: (teamId?: string) => Promise<void>;
+  sendHumanMessage: (
+    content: string,
+    opts?: { interruptAgentId?: string; attachments?: MessageAttachment[] }
+  ) => Promise<void>;
   decideApproval: (approvalId: string, approved: boolean, note?: string) => Promise<void>;
   setSelectedAgentId: (agentId: string | null) => void;
   setInspectorOpen: (open: boolean) => void;
-  setInspectorTab: (tab: "tasks" | "diff" | "memory" | "approvals") => void;
+  setInspectorTab: (tab: "tasks" | "diff" | "memory" | "approvals" | "logs") => void;
   dismissBanner: () => void;
   applyStreamEvent: (event: EngineStreamEvent) => void;
 }
@@ -79,12 +90,15 @@ interface NexoStore {
 export const useNexoStore = create<NexoStore>((set, get) => ({
   teams: [],
   activeTeamId: null,
+  windowMode: "main",
+  detachedTeamIds: [],
   agents: [],
   messages: [],
   tasks: [],
   pendingApprovals: [],
   memories: [],
   metrics: null,
+  executionRuns: [],
   streamingByAgent: {},
   selectedAgentId: null,
   inspectorOpen: false,
@@ -96,15 +110,20 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   notificationLogs: [],
   bannerNotice: null,
 
-  init: async (initialTeamId) => {
-    const [teams, settingsStatus, ccSwitchStatus, notificationChannels, notificationLogs] = await Promise.all([
-      window.nexo.team.list(),
-      window.nexo.settings.getStatus(),
-      window.nexo.providers.getCcSwitchStatus(),
-      window.nexo.notifications.listChannels(),
-      window.nexo.notifications.listLogs(30),
-    ]);
-    set({ teams, settingsStatus, ccSwitchStatus, notificationChannels, notificationLogs });
+  init: async (initialTeamId, opts) => {
+    if (opts?.windowMode) {
+      set({ windowMode: opts.windowMode });
+    }
+    const [teams, settingsStatus, ccSwitchStatus, notificationChannels, notificationLogs, detachedTeamIds] =
+      await Promise.all([
+        window.nexo.team.list(),
+        window.nexo.settings.getStatus(),
+        window.nexo.providers.getCcSwitchStatus(),
+        window.nexo.notifications.listChannels(),
+        window.nexo.notifications.listLogs(30),
+        window.nexo.team?.listDetachedWindows ? window.nexo.team.listDetachedWindows() : Promise.resolve([]),
+      ]);
+    set({ teams, settingsStatus, ccSwitchStatus, notificationChannels, notificationLogs, detachedTeamIds });
 
     const targetTeamId =
       (initialTeamId && teams.some((t) => t.id === initialTeamId) ? initialTeamId : teams[0]?.id) ?? null;
@@ -113,11 +132,20 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
     }
   },
 
+  openTeamWindow: async (teamId) => {
+    await window.nexo.team.openInNewWindow(teamId);
+  },
+
+  dockTeamToMainWindow: async (teamId) => {
+    await window.nexo.team.dockToMainWindow(teamId);
+  },
+
   selectTeam: async (teamId) => {
-    const [snapshot, metrics, skills] = await Promise.all([
+    const [snapshot, metrics, skills, executionRuns] = await Promise.all([
       window.nexo.chat.getSnapshot(teamId),
       window.nexo.metrics.getSummary(teamId),
       window.nexo.skills?.list ? window.nexo.skills.list(teamId) : Promise.resolve([]),
+      window.nexo.logs?.listRuns ? window.nexo.logs.listRuns(teamId, { limit: 50 }) : Promise.resolve([]),
     ]);
     set({
       activeTeamId: teamId,
@@ -128,6 +156,7 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
       memories: snapshot.memories,
       metrics,
       skills,
+      executionRuns,
       streamingByAgent: {},
       selectedAgentId: snapshot.agents[0]?.id ?? null,
     });
@@ -264,12 +293,21 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
     set({ metrics });
   },
 
-  sendHumanMessage: async (content, interruptAgentId) => {
+  refreshRuns: async (teamId) => {
+    const resolvedTeamId = teamId ?? get().activeTeamId;
+    if (!resolvedTeamId || !window.nexo.logs?.listRuns) return;
+    const executionRuns = await window.nexo.logs.listRuns(resolvedTeamId, { limit: 50 });
+    set({ executionRuns });
+  },
+
+  sendHumanMessage: async (content, opts) => {
     const teamId = get().activeTeamId;
-    if (!teamId || !content.trim()) return;
+    const attachments = opts?.attachments ?? [];
+    if (!teamId || (!content.trim() && attachments.length === 0)) return;
     await window.nexo.chat.sendMessage(teamId, content.trim(), {
       clientMsgId: crypto.randomUUID(),
-      interruptAgentId,
+      interruptAgentId: opts?.interruptAgentId,
+      ...(attachments.length > 0 ? { attachments } : {}),
     });
   },
 
@@ -284,6 +322,35 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
 
   applyStreamEvent: (event) => {
     const state = get();
+
+    if (event.type === "window.detached.changed") {
+      set({ detachedTeamIds: event.detachedTeamIds });
+      return;
+    }
+
+    if (event.type === "teams.changed") {
+      set({ teams: event.teams });
+      if (state.windowMode === "main" && event.deletedTeamId && state.activeTeamId === event.deletedTeamId) {
+        const fallbackId = event.teams[0]?.id ?? null;
+        if (fallbackId) {
+          void get().selectTeam(fallbackId);
+        } else {
+          set({
+            activeTeamId: null,
+            agents: [],
+            messages: [],
+            tasks: [],
+            pendingApprovals: [],
+            memories: [],
+            metrics: null,
+            executionRuns: [],
+            streamingByAgent: {},
+            selectedAgentId: null,
+          });
+        }
+      }
+      return;
+    }
 
     if (event.type === "team.agents.synced") {
       const nextTeams = state.teams.map((t) => (t.id === event.team.id ? event.team : t));
@@ -332,6 +399,7 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
         streamingByAgent: nextStreaming,
       });
       void get().refreshMetrics(event.teamId);
+      void get().refreshRuns(event.teamId);
       void window.nexo.memory.list(event.teamId).then((memories) => set({ memories }));
       return;
     }

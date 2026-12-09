@@ -311,4 +311,47 @@ describe("useNexoStore stream event reducer", () => {
     });
     expect(useNexoStore.getState().teams[0]!.coordinatorMode).toBe("manual_only");
   });
+
+  it("tracks detached windows and synchronizes teams.changed events across windows", () => {
+    const team1 = {
+      id: "team-1",
+      name: "团队 A",
+      repoPath: "/tmp/a",
+      defaultBranch: "main",
+      coordinatorMode: "role_lead" as const,
+      coordinatorAgentId: null as string | null,
+      budgetPolicy: { dailyUsdLimit: 20, maxHops: 10, maxPingPong: 3 },
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const team2 = { ...team1, id: "team-2", name: "团队 B", repoPath: "/tmp/b" };
+
+    useNexoStore.setState({
+      windowMode: "main",
+      teams: [team1],
+      activeTeamId: "team-1",
+      detachedTeamIds: [],
+    });
+
+    const store = useNexoStore.getState();
+
+    store.applyStreamEvent({
+      type: "window.detached.changed",
+      detachedTeamIds: ["team-1"],
+    });
+    expect(useNexoStore.getState().detachedTeamIds).toEqual(["team-1"]);
+
+    store.applyStreamEvent({
+      type: "teams.changed",
+      teams: [team1, team2],
+    });
+    expect(useNexoStore.getState().teams).toHaveLength(2);
+
+    store.applyStreamEvent({
+      type: "window.detached.changed",
+      detachedTeamIds: [],
+    });
+    expect(useNexoStore.getState().detachedTeamIds).toEqual([]);
+  });
 });

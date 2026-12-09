@@ -58,6 +58,7 @@ const TOOL_DEFINITIONS = [
     name: "list_agents",
     description: "List all agents in the current Nexo team along with their roles, runtimes, and statuses.",
     inputSchema: { type: "object", properties: {}, required: [] },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "get_agent_status",
@@ -67,6 +68,7 @@ const TOOL_DEFINITIONS = [
       properties: { agentId: { type: "string" } },
       required: ["agentId"],
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "send_message",
@@ -79,6 +81,7 @@ const TOOL_DEFINITIONS = [
       },
       required: ["content"],
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "assign_task",
@@ -98,6 +101,7 @@ const TOOL_DEFINITIONS = [
       },
       required: ["toAgentId", "title", "description"],
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "update_task_status",
@@ -113,6 +117,7 @@ const TOOL_DEFINITIONS = [
       },
       required: ["taskId", "status", "summary"],
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "escalate_to_coordinator",
@@ -126,6 +131,7 @@ const TOOL_DEFINITIONS = [
       },
       required: ["reason", "summary"],
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "read_shared_memory",
@@ -142,6 +148,7 @@ const TOOL_DEFINITIONS = [
       },
       required: ["query"],
     },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
   {
     name: "write_shared_memory",
@@ -158,6 +165,7 @@ const TOOL_DEFINITIONS = [
       },
       required: ["category", "title", "content"],
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
 ];
 

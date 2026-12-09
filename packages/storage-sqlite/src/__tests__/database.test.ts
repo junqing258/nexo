@@ -161,6 +161,9 @@ describe("@nexo/storage-sqlite NexoDatabase", () => {
     const metrics = db.getTeamMetricsSummary(team.id);
     expect(metrics.totalRuns).toBe(1);
     expect(run.id).toBeTruthy();
+    expect(db.getExecutionRun(run.id)?.id).toBe(run.id);
+    expect(db.listExecutionRuns(team.id)).toHaveLength(1);
+    expect(db.listExecutionRuns(team.id, { agentId: dev.id })).toHaveLength(1);
 
     db.close();
   });

@@ -18,6 +18,7 @@ import type {
   CreateAgentInput,
   CreateTeamInput,
   EngineStreamEvent,
+  MessageAttachment,
   NexoNotificationEvent,
   UpdateAgentInput,
   UpdateTeamInput,
@@ -25,20 +26,31 @@ import type {
   UpsertSkillInput,
 } from "@nexo/shared";
 import { CcSwitchProviderReader } from "@nexo/provider-ccswitch";
-import { deleteNexoSkill, upsertNexoSkill } from "@nexo/runtime-core";
+import {
+  deleteNexoSkill,
+  findRuntimeSessionLogFile,
+  inspectLocalFiles,
+  parseRuntimeSessionLog,
+  saveClipboardAttachment,
+  upsertNexoSkill,
+} from "@nexo/runtime-core";
 import { NexoDatabase } from "@nexo/storage-sqlite";
 import { GitWorktreeManager } from "@nexo/workspace-git";
 import { AgentManager } from "../engine/agent-manager.js";
 import { NotificationDispatcher } from "./notifications.js";
 import { SecretStore } from "./secrets.js";
+import {
+  WindowManager,
+  type CreateManagedWindowOptions,
+  type ManagedWindow,
+} from "./window-manager.js";
 
 const DATA_DIR = process.env.NEXO_DATA_DIR || path.join(os.homedir(), ".nexo");
 const DB_PATH = path.join(DATA_DIR, "nexo.db");
 const SECRETS_PATH = path.join(DATA_DIR, "secrets.enc.json");
 const WORKSPACES_DIR = path.join(DATA_DIR, "workspaces");
 
-const windows = new Set<BrowserWindow>();
-let mainWindow: BrowserWindow | null = null;
+let windowManager: WindowManager;
 let db: NexoDatabase;
 let secrets: SecretStore;
 let ccSwitch: CcSwitchProviderReader;
@@ -58,13 +70,29 @@ function getWindowBackgroundColor(): string {
   return nativeTheme.shouldUseDarkColors ? "#0d0d0d" : "#ffffff";
 }
 
-function createAppWindow(initialTeamId?: string): BrowserWindow {
+function createBrowserWindow(opts: CreateManagedWindowOptions): ManagedWindow {
   const iconPath = resolveAppIconPath();
+  const isDetached = opts.mode === "detached";
+
+  // Cascade detached windows slightly relative to the currently focused window so they visibly pop out
+  let position: { x: number; y: number } | undefined;
+  if (isDetached) {
+    const anchor = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    if (anchor && !anchor.isDestroyed() && !anchor.isMaximized() && !anchor.isFullScreen()) {
+      const [ax, ay] = anchor.getPosition();
+      if (ax !== undefined && ay !== undefined) {
+        position = { x: ax + 40, y: ay + 36 };
+      }
+    }
+  }
+
   const win = new BrowserWindow({
-    width: 1360,
-    height: 880,
-    minWidth: 960,
-    minHeight: 640,
+    width: isDetached ? 1120 : 1360,
+    height: isDetached ? 820 : 880,
+    minWidth: isDetached ? 760 : 960,
+    minHeight: isDetached ? 580 : 640,
+    ...(position ? position : {}),
+    title: opts.title,
     backgroundColor: getWindowBackgroundColor(),
     ...(iconPath ? { icon: iconPath } : {}),
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
@@ -76,32 +104,90 @@ function createAppWindow(initialTeamId?: string): BrowserWindow {
     },
   });
 
-  windows.add(win);
-  win.on("closed", () => {
-    windows.delete(win);
-    if (mainWindow === win) {
-      mainWindow = windows.values().next().value ?? null;
+  const openIfExternalUrl = (rawUrl: string): boolean => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:") {
+        void shell.openExternal(rawUrl);
+        return true;
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+    return false;
+  };
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openIfExternalUrl(url);
+    return { action: "deny" };
+  });
+
+  win.webContents.on("will-navigate", (event, url) => {
+    const currentUrl = win.webContents.getURL();
+    try {
+      const target = new URL(url);
+      const current = currentUrl ? new URL(currentUrl) : null;
+      if (current && (current.protocol === "http:" || current.protocol === "https:") && target.origin === current.origin) {
+        return;
+      }
+    } catch {
+      return;
+    }
+    if (openIfExternalUrl(url)) {
+      event.preventDefault();
     }
   });
 
-  const query = initialTeamId ? `?teamId=${encodeURIComponent(initialTeamId)}` : "";
+  const params = new URLSearchParams();
+  if (isDetached) {
+    params.set("mode", "detached");
+  }
+  if (opts.teamId) {
+    params.set("teamId", opts.teamId);
+  }
+  const search = params.toString();
+
   if (process.env.ELECTRON_RENDERER_URL) {
-    void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}${query}`);
+    void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}${search ? `?${search}` : ""}`);
   } else {
     void win.loadFile(path.join(__dirname, "../renderer/index.html"), {
-      search: initialTeamId ? `teamId=${encodeURIComponent(initialTeamId)}` : undefined,
+      search: search || undefined,
     });
   }
 
-  return win;
+  return {
+    isDestroyed: () => win.isDestroyed(),
+    isMinimized: () => win.isMinimized(),
+    restore: () => win.restore(),
+    show: () => win.show(),
+    focus: () => win.focus(),
+    close: () => win.close(),
+    setTitle: (title) => {
+      if (!win.isDestroyed()) win.setTitle(title);
+    },
+    setBackgroundColor: (color) => {
+      if (!win.isDestroyed()) win.setBackgroundColor(color);
+    },
+    send: (channel, payload) => {
+      if (win.isDestroyed()) return;
+      if (win.webContents.isLoading()) {
+        win.webContents.once("did-finish-load", () => {
+          if (!win.isDestroyed()) {
+            win.webContents.send(channel, payload);
+          }
+        });
+      } else {
+        win.webContents.send(channel, payload);
+      }
+    },
+    onClosed: (cb) => {
+      win.on("closed", cb);
+    },
+  };
 }
 
 function broadcastEvent(event: EngineStreamEvent): void {
-  for (const win of windows) {
-    if (!win.isDestroyed()) {
-      win.webContents.send("nexo:stream-event", event);
-    }
-  }
+  windowManager?.broadcast("nexo:stream-event", event);
 }
 
 function registerIpcHandlers(): void {
@@ -115,6 +201,23 @@ function registerIpcHandlers(): void {
     const inspected = await gitManager.inspectRepository(repoPath);
     return { path: repoPath, ...inspected };
   });
+
+  ipcMain.handle("nexo:os:pickFiles", async () => {
+    const res = await dialog.showOpenDialog({
+      properties: ["openFile", "multiSelections"],
+      title: "选择要发送的文件",
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+    return inspectLocalFiles(res.filePaths);
+  });
+
+  ipcMain.handle("nexo:os:inspectFiles", (_e, filePaths: string[]) => inspectLocalFiles(filePaths));
+
+  ipcMain.handle(
+    "nexo:os:saveClipboardAttachment",
+    (_e, input: { name: string; mimeType: string; base64: string }) =>
+      saveClipboardAttachment(DATA_DIR, input)
+  );
 
   ipcMain.handle(
     "nexo:os:openExternal",
@@ -160,14 +263,29 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle("nexo:team:list", () => db.listTeams());
-  ipcMain.handle("nexo:team:create", (_e, input: CreateTeamInput) => agentManager.createTeam(input));
-  ipcMain.handle("nexo:team:update", (_e, teamId: string, patch: UpdateTeamInput) =>
-    agentManager.updateTeam(teamId, patch)
-  );
-  ipcMain.handle("nexo:team:delete", (_e, teamId: string) => db.deleteTeam(teamId));
-  ipcMain.handle("nexo:team:openInNewWindow", (_e, teamId: string) => {
-    createAppWindow(teamId);
+  ipcMain.handle("nexo:team:create", async (_e, input: CreateTeamInput) => {
+    const snap = await agentManager.createTeam(input);
+    broadcastEvent({ type: "teams.changed", teams: db.listTeams() });
+    return snap;
   });
+  ipcMain.handle("nexo:team:update", (_e, teamId: string, patch: UpdateTeamInput) => {
+    const updated = agentManager.updateTeam(teamId, patch);
+    windowManager.updateTeamWindowTitle(teamId, updated.name);
+    return updated;
+  });
+  ipcMain.handle("nexo:team:delete", (_e, teamId: string) => {
+    windowManager.closeTeamWindow(teamId);
+    db.deleteTeam(teamId);
+    broadcastEvent({ type: "teams.changed", teams: db.listTeams(), deletedTeamId: teamId });
+  });
+  ipcMain.handle("nexo:team:openInNewWindow", (_e, teamId: string) => {
+    if (!db.getTeam(teamId)) return;
+    windowManager.openTeamWindow(teamId);
+  });
+  ipcMain.handle("nexo:team:dockToMainWindow", (_e, teamId: string) => {
+    windowManager.dockTeamToMainWindow(teamId);
+  });
+  ipcMain.handle("nexo:team:listDetachedWindows", () => windowManager.getDetachedTeamIds());
 
   ipcMain.handle("nexo:agent:create", (_e, teamId: string, input: CreateAgentInput) =>
     agentManager.createAgent(teamId, input)
@@ -184,8 +302,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle("nexo:chat:getSnapshot", (_e, teamId: string) => agentManager.getTeamSnapshot(teamId));
   ipcMain.handle(
     "nexo:chat:sendMessage",
-    (_e, teamId: string, content: string, opts?: { clientMsgId?: string; interruptAgentId?: string }) =>
-      agentManager.handleHumanMessage(teamId, content, opts)
+    (
+      _e,
+      teamId: string,
+      content: string,
+      opts?: { clientMsgId?: string; interruptAgentId?: string; attachments?: MessageAttachment[] }
+    ) => agentManager.handleHumanMessage(teamId, content, opts)
   );
 
   ipcMain.handle("nexo:workspace:getDiff", async (_e, agentId: string) => {
@@ -203,6 +325,37 @@ function registerIpcHandlers(): void {
   ipcMain.handle("nexo:memory:list", (_e, teamId: string) => db.listMemories(teamId));
   ipcMain.handle("nexo:memory:delete", (_e, memoryId: string) => db.deleteMemory(memoryId));
   ipcMain.handle("nexo:metrics:getSummary", (_e, teamId: string) => db.getTeamMetricsSummary(teamId));
+
+  ipcMain.handle(
+    "nexo:logs:listRuns",
+    (_e, teamId: string, opts?: { agentId?: string; limit?: number }) => db.listExecutionRuns(teamId, opts)
+  );
+  ipcMain.handle("nexo:logs:getRunDetail", (_e, runId: string) => {
+    const run = db.getExecutionRun(runId);
+    if (!run) return null;
+    const agent = db.getAgent(run.agentId);
+    const messages = db.listMessages(run.teamId, { limit: 500 });
+    const windowEnd = (run.finishedAt ?? Date.now()) + 10_000;
+    const matchedMsg = [...messages]
+      .reverse()
+      .find(
+        (m) =>
+          m.senderType === "agent" &&
+          m.senderAgentId === run.agentId &&
+          m.createdAt >= run.startedAt - 2000 &&
+          m.createdAt <= windowEnd &&
+          (!run.taskId || !m.taskId || m.taskId === run.taskId)
+      );
+    const logFilePath = findRuntimeSessionLogFile(run.runtime, run.runtimeSessionId);
+    const entries = logFilePath ? parseRuntimeSessionLog(logFilePath, run.runtime) : [];
+    return {
+      run,
+      agentName: agent?.name ?? run.agentId,
+      logFilePath,
+      entries,
+      messageToolSteps: matchedMsg?.metadata.toolSteps ?? [],
+    };
+  });
 
   ipcMain.handle("nexo:notifications:listChannels", () => db.listNotificationChannels());
   ipcMain.handle("nexo:notifications:upsertChannel", (_e, input: UpsertNotificationChannelInput) => {
@@ -251,6 +404,14 @@ async function bootstrap(): Promise<void> {
     runtimeMode: forcedMode ?? (hasLiveCreds ? "live" : "demo"),
   });
 
+  windowManager = new WindowManager({
+    createWindow: createBrowserWindow,
+    getTeamName: (teamId) => db.getTeam(teamId)?.name,
+    onDetachedChanged: (detachedTeamIds) => {
+      broadcastEvent({ type: "window.detached.changed", detachedTeamIds });
+    },
+  });
+
   notifier = new NotificationDispatcher(db, secrets, {
     isAppFocused: () => Boolean(BrowserWindow.getFocusedWindow()),
     getSystemIdleSeconds: () => powerMonitor.getSystemIdleTime(),
@@ -265,11 +426,7 @@ async function bootstrap(): Promise<void> {
       n.show();
     },
     focusTeamTarget: (payload) => {
-      const targetWin = mainWindow ?? windows.values().next().value ?? createAppWindow(payload.teamId);
-      if (targetWin.isMinimized()) targetWin.restore();
-      targetWin.show();
-      targetWin.focus();
-      targetWin.webContents.send("nexo:focus-message", payload);
+      windowManager.focusTeamTarget(payload);
     },
   });
 
@@ -290,18 +447,14 @@ async function bootstrap(): Promise<void> {
   }
 
   registerIpcHandlers();
-  mainWindow = createAppWindow();
+  windowManager.ensureMainWindow();
 }
 
 app.whenReady().then(() => {
   nativeTheme.themeSource = "system";
   nativeTheme.on("updated", () => {
     const bg = getWindowBackgroundColor();
-    for (const win of windows) {
-      if (!win.isDestroyed()) {
-        win.setBackgroundColor(bg);
-      }
-    }
+    windowManager?.setBackgroundColorAll(bg);
   });
 
   const iconPath = resolveAppIconPath();
@@ -315,8 +468,8 @@ app.whenReady().then(() => {
   void bootstrap();
 
   app.on("activate", () => {
-    if (windows.size === 0) {
-      mainWindow = createAppWindow();
+    if (windowManager && !windowManager.hasAnyWindow()) {
+      windowManager.ensureMainWindow();
     }
   });
 });

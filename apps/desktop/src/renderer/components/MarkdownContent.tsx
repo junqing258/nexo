@@ -1,0 +1,347 @@
+import React, { useMemo, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
+import { Check, Copy } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export interface MarkdownContentProps {
+  content: string;
+  className?: string;
+  streaming?: boolean;
+  variant?: "default" | "human";
+}
+
+const MENTION_REGEX = /(@[\p{L}\p{N}_-]+)/gu;
+const PRECEDING_WORD_CHAR_REGEX = /[\p{L}\p{N}._-]$/u;
+
+export function extractTextFromNode(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractTextFromNode).join("");
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractTextFromNode(node.props.children);
+  }
+  return "";
+}
+
+export function splitTextWithMentions(text: string): Array<{ type: "text" | "mention"; value: string }> {
+  const result: Array<{ type: "text" | "mention"; value: string }> = [];
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(MENTION_REGEX)) {
+    const index = match.index ?? 0;
+    const mention = match[0];
+    const preceding = text.slice(0, index);
+
+    // Avoid highlighting email addresses or scoped package names like user@domain.com
+    if (PRECEDING_WORD_CHAR_REGEX.test(preceding)) {
+      continue;
+    }
+
+    if (index > lastIndex) {
+      result.push({ type: "text", value: text.slice(lastIndex, index) });
+    }
+    result.push({ type: "mention", value: mention });
+    lastIndex = index + mention.length;
+  }
+
+  if (lastIndex < text.length) {
+    result.push({ type: "text", value: text.slice(lastIndex) });
+  }
+
+  return result;
+}
+
+function decorateMentions(children: React.ReactNode, variant: "default" | "human"): React.ReactNode {
+  const pillClass =
+    variant === "human"
+      ? "inline-flex items-center rounded-[4px] border border-hairline bg-canvas px-1.5 py-0.5 text-[13px] font-medium leading-none text-ink align-baseline"
+      : "inline-flex items-center rounded-[4px] bg-soft-cloud px-1.5 py-0.5 text-[13px] font-medium leading-none text-ink align-baseline";
+
+  return React.Children.map(children, (child, idx) => {
+    if (typeof child !== "string" || !child.includes("@")) {
+      return child;
+    }
+    const segments = splitTextWithMentions(child);
+    if (segments.length === 1 && segments[0]?.type === "text") {
+      return child;
+    }
+    return (
+      <React.Fragment key={idx}>
+        {segments.map((seg, segIdx) =>
+          seg.type === "mention" ? (
+            <span key={segIdx} className={pillClass}>
+              {seg.value}
+            </span>
+          ) : (
+            <React.Fragment key={segIdx}>{seg.value}</React.Fragment>
+          )
+        )}
+      </React.Fragment>
+    );
+  });
+}
+
+export function isSafeHref(href?: string): boolean {
+  if (!href) return false;
+  const trimmed = href.trim().toLowerCase();
+  return (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("mailto:") ||
+    trimmed.startsWith("#")
+  );
+}
+
+function CodeBlock({
+  children,
+  variant,
+}: {
+  children?: React.ReactNode;
+  variant: "default" | "human";
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const codeElement = React.Children.toArray(children).find((child) =>
+    React.isValidElement<{ className?: string; children?: React.ReactNode }>(child)
+  ) as React.ReactElement<{ className?: string; children?: React.ReactNode }> | undefined;
+
+  const className = codeElement?.props.className ?? "";
+  const langMatch = className.match(/language-([\w#+.-]+)/i);
+  const language = langMatch?.[1] ?? "text";
+  const rawCode = extractTextFromNode(codeElement?.props.children ?? children).replace(/\n$/, "");
+
+  const handleCopy = async () => {
+    if (!rawCode) return;
+    try {
+      await navigator.clipboard.writeText(rawCode);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        "nexo-code-block my-3 overflow-hidden rounded-[6px] border border-hairline",
+        variant === "human" ? "bg-canvas" : "bg-surface-code"
+      )}
+    >
+      <div className="flex items-center justify-between border-b border-hairline bg-soft-cloud/70 px-3 py-1.5 text-[11px] text-steel">
+        <span className="font-mono font-medium lowercase tracking-tight text-graphite">{language}</span>
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] font-medium text-steel transition-colors hover:bg-hairline/70 hover:text-ink cursor-pointer"
+          aria-label="复制代码"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+              <span>已复制</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-3 w-3" />
+              <span>复制</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-x-auto px-3.5 py-3 text-[13px] leading-[1.6] font-mono text-ink m-0">
+        {children}
+      </pre>
+    </div>
+  );
+}
+
+const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
+const REHYPE_PLUGINS: Parameters<typeof ReactMarkdown>[0]["rehypePlugins"] = [
+  [rehypeHighlight, { detect: false, ignoreMissing: true }],
+];
+
+function createMarkdownComponents(variant: "default" | "human"): Components {
+  const inlineCodeClass =
+    variant === "human"
+      ? "rounded-[4px] border border-hairline bg-canvas/90 px-1.5 py-0.5 font-mono text-[0.86em] text-ink"
+      : "rounded-[4px] bg-soft-cloud px-1.5 py-0.5 font-mono text-[0.86em] text-ink";
+
+  return {
+    p: ({ children }) => (
+      <p className="my-2 first:mt-0 last:mb-0 leading-[1.65] break-words">
+        {decorateMentions(children, variant)}
+      </p>
+    ),
+    h1: ({ children }) => (
+      <h1 className="mt-4 mb-2 first:mt-0 text-[1.25em] font-semibold tracking-[-0.02em] text-ink border-b border-hairline pb-1.5">
+        {decorateMentions(children, variant)}
+      </h1>
+    ),
+    h2: ({ children }) => (
+      <h2 className="mt-4 mb-2 first:mt-0 text-[1.12em] font-semibold tracking-[-0.015em] text-ink">
+        {decorateMentions(children, variant)}
+      </h2>
+    ),
+    h3: ({ children }) => (
+      <h3 className="mt-3 mb-1.5 first:mt-0 text-[1.03em] font-semibold tracking-[-0.01em] text-ink">
+        {decorateMentions(children, variant)}
+      </h3>
+    ),
+    h4: ({ children }) => (
+      <h4 className="mt-2.5 mb-1 first:mt-0 text-[0.98em] font-semibold text-ink">
+        {decorateMentions(children, variant)}
+      </h4>
+    ),
+    h5: ({ children }) => (
+      <h5 className="mt-2 mb-1 first:mt-0 text-[0.94em] font-semibold text-ink">
+        {decorateMentions(children, variant)}
+      </h5>
+    ),
+    h6: ({ children }) => (
+      <h6 className="mt-2 mb-1 first:mt-0 text-[0.9em] font-medium text-graphite">
+        {decorateMentions(children, variant)}
+      </h6>
+    ),
+    ul: ({ children, className }) => {
+      const isTaskList = className?.includes("contains-task-list");
+      return (
+        <ul
+          className={cn(
+            "my-2 space-y-1 first:mt-0 last:mb-0",
+            isTaskList ? "list-none pl-1" : "list-disc pl-5"
+          )}
+        >
+          {children}
+        </ul>
+      );
+    },
+    ol: ({ children }) => (
+      <ol className="my-2 list-decimal space-y-1 pl-5 first:mt-0 last:mb-0">{children}</ol>
+    ),
+    li: ({ children, className }) => {
+      const isTaskItem = className?.includes("task-list-item");
+      return (
+        <li className={cn("leading-[1.6] break-words", isTaskItem && "flex items-start gap-2")}>
+          {decorateMentions(children, variant)}
+        </li>
+      );
+    },
+    input: ({ node: _node, type, checked, ...rest }) => {
+      if (type === "checkbox") {
+        return (
+          <input
+            type="checkbox"
+            checked={Boolean(checked)}
+            readOnly
+            disabled
+            className="mt-1 h-3.5 w-3.5 shrink-0 rounded-[3px] border-hairline accent-primary"
+          />
+        );
+      }
+      return <input type={type} checked={checked} {...rest} />;
+    },
+    blockquote: ({ children }) => (
+      <blockquote className="my-2.5 border-l-2 border-ink/25 pl-3.5 text-graphite first:mt-0 last:mb-0">
+        {children}
+      </blockquote>
+    ),
+    hr: () => <hr className="my-4 border-hairline" />,
+    a: ({ href, children }) => {
+      const safe = isSafeHref(href);
+      if (!safe) {
+        return <span className="underline decoration-dotted text-graphite">{children}</span>;
+      }
+      const isExternal = href?.startsWith("http://") || href?.startsWith("https://") || href?.startsWith("mailto:");
+      return (
+        <a
+          href={href}
+          target={isExternal ? "_blank" : undefined}
+          rel={isExternal ? "noopener noreferrer" : undefined}
+          className="font-medium text-ink underline decoration-ink/35 underline-offset-2 transition-colors hover:decoration-ink"
+        >
+          {children}
+        </a>
+      );
+    },
+    strong: ({ children }) => (
+      <strong className="font-semibold text-ink">{decorateMentions(children, variant)}</strong>
+    ),
+    em: ({ children }) => <em className="italic">{decorateMentions(children, variant)}</em>,
+    del: ({ children }) => (
+      <del className="line-through text-steel">{decorateMentions(children, variant)}</del>
+    ),
+    pre: ({ children }) => <CodeBlock variant={variant}>{children}</CodeBlock>,
+    code: ({ node: _node, className, children, ...props }) => {
+      const isBlock = Boolean(className && /(?:language-|hljs)/.test(className));
+      if (isBlock) {
+        return (
+          <code className={cn("font-mono text-[13px] leading-[1.6]", className)} {...props}>
+            {children}
+          </code>
+        );
+      }
+      return (
+        <code className={inlineCodeClass} {...props}>
+          {children}
+        </code>
+      );
+    },
+    table: ({ children }) => (
+      <div className="my-3 overflow-x-auto rounded-[6px] border border-hairline first:mt-0 last:mb-0">
+        <table className="w-full border-collapse text-left text-[13px] leading-[1.5]">
+          {children}
+        </table>
+      </div>
+    ),
+    thead: ({ children }) => <thead className="bg-soft-cloud/80 text-ink">{children}</thead>,
+    tbody: ({ children }) => <tbody className="divide-y divide-hairline">{children}</tbody>,
+    tr: ({ children }) => <tr className="border-b border-hairline last:border-b-0">{children}</tr>,
+    th: ({ children }) => (
+      <th className="px-3 py-2 font-medium text-ink whitespace-nowrap">
+        {decorateMentions(children, variant)}
+      </th>
+    ),
+    td: ({ children }) => (
+      <td className="px-3 py-2 text-charcoal align-top">{decorateMentions(children, variant)}</td>
+    ),
+    img: ({ src, alt }) => (
+      <img
+        src={src}
+        alt={alt ?? ""}
+        loading="lazy"
+        className="my-2 max-h-96 max-w-full rounded-[6px] border border-hairline object-contain"
+      />
+    ),
+  };
+}
+
+export const MarkdownContent = React.memo(function MarkdownContent({
+  content,
+  className,
+  streaming = false,
+  variant = "default",
+}: MarkdownContentProps) {
+  const components = useMemo(() => createMarkdownComponents(variant), [variant]);
+
+  return (
+    <div
+      data-streaming={streaming ? "true" : undefined}
+      className={cn("nexo-markdown min-w-0 text-[15px] tracking-[-0.01em]", className)}
+    >
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        components={components}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+});

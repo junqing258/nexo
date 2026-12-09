@@ -244,3 +244,141 @@ body,
 .titlebar-no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* Markdown & syntax highlighting — harmonized with OpenAI light & obsidian dark tokens */
+.nexo-markdown .nexo-code-block pre code {
+  display: block;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.nexo-markdown li > p {
+  margin-top: 0.25rem;
+  margin-bottom: 0.25rem;
+}
+
+.nexo-markdown li > p:first-child {
+  margin-top: 0;
+}
+
+.nexo-markdown li > p:last-child {
+  margin-bottom: 0;
+}
+
+.nexo-markdown .hljs {
+  background: transparent;
+  color: var(--oai-ink);
+}
+
+.nexo-markdown .hljs-comment,
+.nexo-markdown .hljs-quote {
+  color: #6a737d;
+  font-style: italic;
+}
+
+.nexo-markdown .hljs-keyword,
+.nexo-markdown .hljs-selector-tag,
+.nexo-markdown .hljs-subst,
+.nexo-markdown .hljs-template-tag {
+  color: #b42318;
+  font-weight: 500;
+}
+
+.nexo-markdown .hljs-string,
+.nexo-markdown .hljs-doctag,
+.nexo-markdown .hljs-regexp {
+  color: #067647;
+}
+
+.nexo-markdown .hljs-number,
+.nexo-markdown .hljs-literal,
+.nexo-markdown .hljs-variable,
+.nexo-markdown .hljs-template-variable,
+.nexo-markdown .hljs-attr,
+.nexo-markdown .hljs-attribute {
+  color: #175cd3;
+}
+
+.nexo-markdown .hljs-title,
+.nexo-markdown .hljs-section,
+.nexo-markdown .hljs-function .hljs-title,
+.nexo-markdown .hljs-title.function_,
+.nexo-markdown .hljs-title.class_ {
+  color: #6941c6;
+}
+
+.nexo-markdown .hljs-type,
+.nexo-markdown .hljs-built_in,
+.nexo-markdown .hljs-builtin-name,
+.nexo-markdown .hljs-symbol,
+.nexo-markdown .hljs-bullet {
+  color: #b54708;
+}
+
+.nexo-markdown .hljs-addition {
+  color: #067647;
+  background-color: rgba(6, 118, 71, 0.1);
+}
+
+.nexo-markdown .hljs-deletion {
+  color: #b42318;
+  background-color: rgba(180, 35, 24, 0.1);
+}
+
+:root.dark .nexo-markdown .hljs-comment,
+:root.dark .nexo-markdown .hljs-quote {
+  color: #8b949e;
+}
+
+:root.dark .nexo-markdown .hljs-keyword,
+:root.dark .nexo-markdown .hljs-selector-tag,
+:root.dark .nexo-markdown .hljs-subst,
+:root.dark .nexo-markdown .hljs-template-tag {
+  color: #ff7b72;
+}
+
+:root.dark .nexo-markdown .hljs-string,
+:root.dark .nexo-markdown .hljs-doctag,
+:root.dark .nexo-markdown .hljs-regexp {
+  color: #7ee787;
+}
+
+:root.dark .nexo-markdown .hljs-number,
+:root.dark .nexo-markdown .hljs-literal,
+:root.dark .nexo-markdown .hljs-variable,
+:root.dark .nexo-markdown .hljs-template-variable,
+:root.dark .nexo-markdown .hljs-attr,
+:root.dark .nexo-markdown .hljs-attribute {
+  color: #79c0ff;
+}
+
+:root.dark .nexo-markdown .hljs-title,
+:root.dark .nexo-markdown .hljs-section,
+:root.dark .nexo-markdown .hljs-function .hljs-title,
+:root.dark .nexo-markdown .hljs-title.function_,
+:root.dark .nexo-markdown .hljs-title.class_ {
+  color: #d2a8ff;
+}
+
+:root.dark .nexo-markdown .hljs-type,
+:root.dark .nexo-markdown .hljs-built_in,
+:root.dark .nexo-markdown .hljs-builtin-name,
+:root.dark .nexo-markdown .hljs-symbol,
+:root.dark .nexo-markdown .hljs-bullet {
+  color: #ffa657;
+}
+
+:root.dark .nexo-markdown .hljs-addition {
+  color: #7ee787;
+  background-color: rgba(46, 160, 67, 0.18);
+}
+
+:root.dark .nexo-markdown .hljs-deletion {
+  color: #ff7b72;
+  background-color: rgba(248, 81, 73, 0.18);
+}

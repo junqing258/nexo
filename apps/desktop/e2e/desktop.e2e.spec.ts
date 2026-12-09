@@ -51,11 +51,20 @@ test.describe("Nexo Electron Desktop E2E", () => {
     await expect(page.getByRole("heading", { name: "AI 软件开发团队" })).toBeVisible();
     await expect(page.getByText(/1 位人类 · 4 位 Agent/)).toBeVisible();
 
-    // All 4 agents present in bottom status roster with 候命 status
+    // All 4 agents present in top-right floating status panel with 候命 status
+    const floatingPanel = page.getByTestId("team-status-floating-panel");
+    await expect(floatingPanel).toBeVisible();
     for (const roleName of ["产品经理", "架构师", "研发工程师", "测试工程师"]) {
-      await expect(page.getByText(roleName).first()).toBeVisible();
+      await expect(floatingPanel.getByText(roleName)).toBeVisible();
     }
-    await expect(page.getByText("候命", { exact: true })).toHaveCount(4);
+    await expect(floatingPanel.getByText("候命", { exact: true })).toHaveCount(4);
+
+    // Floating panel can collapse into a compact pill and expand back
+    await page.getByRole("button", { name: "收起团队状态浮窗" }).click();
+    await expect(page.getByRole("button", { name: "展开团队状态浮窗" })).toBeVisible();
+    await expect(page.getByText("候命", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "展开团队状态浮窗" }).click();
+    await expect(floatingPanel.getByText("候命", { exact: true })).toHaveCount(4);
     expect(pageErrors).toEqual([]);
   });
 
@@ -84,8 +93,8 @@ test.describe("Nexo Electron Desktop E2E", () => {
   });
 
   test("opens agent inspector drawer with provider binding, subagent switch, and shared memory", async () => {
-    // Click 研发工程师 row in bottom status bar
-    await page.locator("div.group", { hasText: "研发工程师" }).first().click();
+    // Click 研发工程师 row in top-right floating status panel
+    await page.getByTestId("team-status-floating-panel").locator("div.group", { hasText: "研发工程师" }).click();
 
     await expect(page.getByText("研发工程师 · Worktree")).toBeVisible();
     await expect(page.getByText("允许引擎原生 Subagent")).toBeVisible();
@@ -94,11 +103,16 @@ test.describe("Nexo Electron Desktop E2E", () => {
     // Switch to Shared Memory tab and verify Architect's ADR was persisted across engines
     await page.getByRole("tab", { name: /记忆/ }).click();
     await expect(page.getByText(/多租户隔离架构/)).toBeVisible();
+
+    // Switch to Logs tab and verify execution runs can be expanded for diagnostics
+    await page.getByRole("tab", { name: /日志/ }).click();
+    await expect(page.getByText(/全部 \(/)).toBeVisible();
+    await page.getByRole("button", { name: /产品经理/ }).first().click();
     expect(pageErrors).toEqual([]);
   });
 
   test("configures native notifications, adds remote ntfy webhook, and views CC Switch tab", async () => {
-    await page.getByRole("button", { name: /偏好设置 \/ Webhook 通知/ }).click();
+    await page.getByRole("button", { name: /偏好设置/ }).click();
     await expect(page.getByText("Nexo 本地偏好与通知设置")).toBeVisible();
 
     // Native notification channel is pre-seeded
@@ -152,6 +166,101 @@ test.describe("Nexo Electron Desktop E2E", () => {
     await page.getByRole("button", { name: "删除 安全审查专家" }).click();
     await page.getByRole("button", { name: "确认删除" }).click();
     await expect(page.getByText(/1 位人类 · 4 位 Agent/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText(/Agent 成员管理/)).toBeHidden();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("renders markdown preview in composer and markdown elements in chat timeline", async () => {
+    const input = page.locator("textarea");
+    const markdownPrompt = [
+      "### 接口联调清单",
+      "",
+      "- **鉴权**：校验 `tenant_id`",
+      "",
+      "```sql",
+      "SELECT id FROM customers;",
+      "```",
+    ].join("\n");
+
+    await input.fill(markdownPrompt);
+
+    // Toggle composer Markdown preview
+    await page.getByRole("button", { name: "预览 Markdown" }).click();
+    await expect(page.locator(".nexo-markdown h3", { hasText: "接口联调清单" })).toBeVisible();
+    await expect(page.locator(".nexo-code-block").last()).toBeVisible();
+
+    // Send directly from preview mode and verify rendered Markdown in message timeline
+    await page.getByRole("button", { name: "发送" }).click();
+    await expect(page.locator("textarea")).toBeVisible();
+    await expect(page.locator(".nexo-markdown h3", { hasText: "接口联调清单" })).toBeVisible();
+    await expect(page.locator(".nexo-markdown strong", { hasText: "鉴权" })).toBeVisible();
+    await expect(page.locator(".nexo-markdown code", { hasText: "tenant_id" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "复制代码" }).first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("supports file attachment input via paste/drop and renders attachments in chat", async () => {
+    await expect(page.getByRole("button", { name: "添加文件" })).toBeVisible();
+
+    // Simulate pasting a text file into the composer textarea
+    await page.locator("textarea").evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(["# Architecture Notes\nMulti-tenant RLS"], "notes.md", { type: "text/markdown" }));
+      const event = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+      el.dispatchEvent(event);
+    });
+
+    // Attachment preview chip appears and Send button becomes enabled even without text
+    await expect(page.getByRole("button", { name: "移除附件 notes.md" })).toBeVisible();
+    const sendBtn = page.getByRole("button", { name: "发送" });
+    await expect(sendBtn).toBeEnabled();
+
+    await sendBtn.click();
+    await expect(page.getByRole("button", { name: /notes\.md/ }).first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("opens a true focused detached team window, deduplicates opens, syncs messages, and docks back", async () => {
+    // Open detached window from main window
+    const [detachedPage] = await Promise.all([
+      electronApp.waitForEvent("window"),
+      page.getByRole("button", { name: "独立窗体", exact: true }).click(),
+    ]);
+    detachedPage.on("pageerror", (err) => pageErrors.push(err.message));
+    await detachedPage.waitForLoadState("domcontentloaded");
+
+    // Detached window renders focused single-team chrome without team sidebar
+    await expect(detachedPage.locator('[data-window-mode="detached"]')).toBeVisible();
+    await expect(detachedPage.getByTestId("team-sidebar")).toHaveCount(0);
+    await expect(detachedPage.getByTestId("detached-window-title")).toHaveText("AI 软件开发团队");
+    await expect(detachedPage.getByTestId("detached-window-metrics")).toBeVisible();
+    await expect(detachedPage.getByRole("button", { name: "收回主窗体", exact: true })).toBeVisible();
+
+    // Main window reflects detached status in sidebar, header button, and status banner
+    await expect(page.getByTestId("detached-team-banner")).toBeVisible();
+    await expect(page.getByRole("button", { name: "聚焦独立窗体", exact: true })).toBeVisible();
+    await expect(page.getByTestId("team-sidebar").getByText("独立中")).toBeVisible();
+
+    // Clicking focus button does NOT spawn a duplicate 3rd window
+    await page.getByRole("button", { name: "聚焦独立窗体", exact: true }).click();
+    await expect.poll(() => electronApp.windows().length).toBe(2);
+
+    // Sending a message in detached window syncs in real time to main window
+    const syncMarker = "独立窗体实时同步验证-2026";
+    await detachedPage.locator("textarea").fill(syncMarker);
+    await detachedPage.getByRole("button", { name: "发送" }).click();
+    await expect(detachedPage.getByText(syncMarker)).toBeVisible();
+    await expect(page.getByText(syncMarker)).toBeVisible({ timeout: 5_000 });
+
+    // Docking back closes the detached window and clears detached banner in main window
+    const closePromise = detachedPage.waitForEvent("close");
+    await detachedPage.getByRole("button", { name: "收回主窗体", exact: true }).click();
+    await closePromise;
+
+    await expect.poll(() => electronApp.windows().length).toBe(1);
+    await expect(page.getByTestId("detached-team-banner")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "独立窗体", exact: true })).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 });

@@ -1,9 +1,19 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { EngineStreamEvent, NexoDesktopApi } from "@nexo/shared";
 
 const api: NexoDesktopApi = {
   os: {
     pickRepoFolder: () => ipcRenderer.invoke("nexo:os:pickRepoFolder"),
+    pickFiles: () => ipcRenderer.invoke("nexo:os:pickFiles"),
+    inspectFiles: (filePaths) => ipcRenderer.invoke("nexo:os:inspectFiles", filePaths),
+    saveClipboardAttachment: (input) => ipcRenderer.invoke("nexo:os:saveClipboardAttachment", input),
+    getPathForFile: (file) => {
+      try {
+        return webUtils.getPathForFile(file);
+      } catch {
+        return (file as File & { path?: string }).path ?? "";
+      }
+    },
     openExternal: (target, targetPath) => ipcRenderer.invoke("nexo:os:openExternal", target, targetPath),
   },
   settings: {
@@ -25,6 +35,8 @@ const api: NexoDesktopApi = {
     update: (teamId, patch) => ipcRenderer.invoke("nexo:team:update", teamId, patch),
     delete: (teamId) => ipcRenderer.invoke("nexo:team:delete", teamId),
     openInNewWindow: (teamId) => ipcRenderer.invoke("nexo:team:openInNewWindow", teamId),
+    dockToMainWindow: (teamId) => ipcRenderer.invoke("nexo:team:dockToMainWindow", teamId),
+    listDetachedWindows: () => ipcRenderer.invoke("nexo:team:listDetachedWindows"),
   },
   agent: {
     create: (teamId, input) => ipcRenderer.invoke("nexo:agent:create", teamId, input),
@@ -51,6 +63,10 @@ const api: NexoDesktopApi = {
   },
   metrics: {
     getSummary: (teamId) => ipcRenderer.invoke("nexo:metrics:getSummary", teamId),
+  },
+  logs: {
+    listRuns: (teamId, opts) => ipcRenderer.invoke("nexo:logs:listRuns", teamId, opts),
+    getRunDetail: (runId) => ipcRenderer.invoke("nexo:logs:getRunDetail", runId),
   },
   notifications: {
     listChannels: () => ipcRenderer.invoke("nexo:notifications:listChannels"),
