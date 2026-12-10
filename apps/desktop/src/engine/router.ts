@@ -6,6 +6,20 @@ export interface RoutingDecision {
   systemHint?: string;
 }
 
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function containsMentionToken(content: string, rawToken: string): boolean {
+  if (!rawToken) return false;
+  const escaped = escapeRegExp(rawToken);
+  const endsWithAsciiWord = /[a-zA-Z0-9_-]$/.test(rawToken);
+  const pattern = endsWithAsciiWord
+    ? `(?:^|[^a-zA-Z0-9._-])@${escaped}(?=$|[^a-zA-Z0-9._-])`
+    : `(?:^|[^a-zA-Z0-9._-])@${escaped}`;
+  return new RegExp(pattern).test(content);
+}
+
 /**
  * Extract agents mentioned via @Name or @role in message text.
  */
@@ -14,9 +28,10 @@ export function parseMentionedAgents(content: string, agents: Agent[]): Agent[] 
   const seen = new Set<string>();
 
   for (const agent of agents) {
-    const byName = `@${agent.name}`;
-    const byRole = `@${agent.role}`;
-    if ((content.includes(byName) || content.includes(byRole)) && !seen.has(agent.id)) {
+    if (
+      (containsMentionToken(content, agent.name) || containsMentionToken(content, agent.role)) &&
+      !seen.has(agent.id)
+    ) {
       seen.add(agent.id);
       matched.push(agent);
     }

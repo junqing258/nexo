@@ -24,6 +24,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AgentFormDialog } from "@/features/team/AgentFormDialog";
+import { MemoryPanel } from "@/features/memory/MemoryPanel";
 import { formatIpcError, getAgentVisualIdentity } from "@/lib/agentTheme";
 import { cn } from "@/lib/utils";
 import { useNexoStore } from "@/stores/useNexoStore";
@@ -33,6 +34,7 @@ export function InspectorDrawer({ headerActions }: { headerActions?: React.React
     agents,
     tasks,
     memories,
+    pendingMemoryRevisions,
     pendingApprovals,
     executionRuns,
     ccSwitchStatus,
@@ -47,7 +49,6 @@ export function InspectorDrawer({ headerActions }: { headerActions?: React.React
     decideApproval,
     refreshRuns,
     activeTeamId,
-    selectTeam,
   } = useNexoStore();
 
   const [diffState, setDiffState] = useState<{
@@ -136,7 +137,13 @@ export function InspectorDrawer({ headerActions }: { headerActions?: React.React
             </TabsTrigger>
             <TabsTrigger value="memory" className="flex-1 gap-1.5">
               <Brain className="h-3.5 w-3.5" />
-              记忆 ({memories.length})
+              记忆 ({memories.filter((m) => m.status === "active").length})
+              {pendingMemoryRevisions.length > 0 && (
+                <span
+                  title={`${pendingMemoryRevisions.length} 条待确认修改`}
+                  className="inline-flex h-1.5 w-1.5 rounded-full bg-amber-500"
+                />
+              )}
             </TabsTrigger>
             <TabsTrigger value="approvals" className="flex-1 gap-1 px-1.5 text-[12px]">
               <ShieldAlert className="h-3.5 w-3.5" />
@@ -419,37 +426,7 @@ export function InspectorDrawer({ headerActions }: { headerActions?: React.React
           </TabsContent>
 
           <TabsContent value="memory" className="space-y-3">
-            {memories.length === 0 ? (
-              <div className="rounded-[6px] border border-hairline bg-soft-cloud px-4 py-10 text-center text-xs leading-relaxed text-steel">
-                暂无共享记忆（架构师、PM 等沉淀的共识将在此跨引擎共享）
-              </div>
-            ) : (
-              memories.map((mem) => (
-                <Card key={mem.id}>
-                  <CardHeader className="pb-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <CardTitle className="text-[13px]">{mem.title}</CardTitle>
-                      <button
-                        className="flex h-7 w-7 items-center justify-center rounded-full bg-soft-cloud text-graphite transition-colors hover:text-destructive cursor-pointer"
-                        title="删除记忆"
-                        onClick={async () => {
-                          await window.nexo.memory.delete(mem.id);
-                          if (activeTeamId) await selectTeam(activeTeamId);
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="space-y-2 text-xs text-charcoal">
-                    <Badge variant="secondary" className="text-[10px]">
-                      {mem.category} · v{mem.version}
-                    </Badge>
-                    <p className="leading-[1.6]">{mem.content}</p>
-                  </CardContent>
-                </Card>
-              ))
-            )}
+            <MemoryPanel />
           </TabsContent>
 
           <TabsContent value="approvals" className="space-y-3">

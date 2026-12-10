@@ -294,7 +294,7 @@ Codex 与 Claude Code 的底层会话格式互不兼容，产品采用 **“三�
    - 每次唤醒异构 Agent 时，Agent Manager 自动提取“该 Agent 上次休眠至今的增量群消息 + 当前指派任务详情”作为本次唤醒输入，避免全量塞入导致上下文爆炸。
 3. **第三层：项目级共享语义记忆（Shared Semantic Memory）**
    - 基于本地 **SQLite + `sqlite-vec`（向量检索）+ `FTS5`（关键词全文检索）**，存储结构化知识条目（如 `architecture_decision`、`api_contract`、`bug_postmortem`、`coding_standard`）。
-   - 支持 Agent 主动调用 `write_shared_memory` 沉淀共识，或通过 `read_shared_memory` 跨引擎检索（例如 Claude Code 架构师写入的 RLS 设计，Codex 研发工程师在实现时精准召回）。
+   - Agent 通过 `write_shared_memory` 写入或更新未锁定条目时默认立即生效（标记为「AI 生成 · 待复核」），保障跨引擎自动协作不中断；用户可在团队「记忆」页或群聊提示中核对来源，随时新建、编辑纠正、标记准确、置顶、锁定、停用或回滚历史版本。人类创建或编辑后自动加锁，AI 不可静默覆盖已锁定条目（需走 Diff 待确认）。跨引擎检索及唤醒上下文只使用当前生效版本。详见[共享记忆管理规划](./agent-memory-management.md)。
 
 ---
 

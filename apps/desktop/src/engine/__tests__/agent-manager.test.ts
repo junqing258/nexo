@@ -41,9 +41,10 @@ describe("Hybrid Routing & Agent Lifecycle", () => {
     const r2 = resolveTargetsForHumanMessage(snap.team, "@研发工程师 请修复 RLS 策略", snap.agents);
     expect(r2).toEqual({ mode: "direct", targetAgentIds: [dev.id] });
 
-    // Multiple @mentions & role alias
+    // Multiple @mentions & role alias (and ignore email/identifier false positives)
     const multi = parseMentionedAgents("@架构师 @developer 请对齐接口", snap.agents);
     expect(multi.map((a) => a.id)).toEqual([architect.id, dev.id]);
+    expect(parseMentionedAgents("请联系 admin@pm.com 或 @pm2 查看文档", snap.agents)).toHaveLength(0);
 
     // manual_only with no @mention -> returns hint without waking anyone
     const manualTeam = db.updateTeam(snap.team.id, { coordinatorMode: "manual_only" });
@@ -416,6 +417,292 @@ describe("Slash Commands Execution & Routing", () => {
       db.close();
       fs.rmSync(tmpRepo, { recursive: true, force: true });
       fs.rmSync(tmpData, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Minimal-Necessary Delegation & /quick Mode", () => {
+  it("answers simple L0 questions directly without waking downstream agents", async () => {
+    const db = new NexoDatabase(":memory:");
+    const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-l0"));
+    const manager = new AgentManager({
+      db,
+      git,
+      secrets: { getApiKey: () => undefined },
+      runtimeMode: "demo",
+    });
+    await manager.start();
+
+    try {
+      const snap = await manager.createTeam({
+        name: "轻量问答团队",
+        repoPath: os.tmpdir(),
+        templateId: "software-dev-team",
+      });
+      const pm = snap.agents.find((a) => a.role === "pm")!;
+
+      await manager.handleHumanMessage(snap.team.id, "你好，这个项目怎么启动？");
+
+      const deadline = Date.now() + 8_000;
+      while (Date.now() < deadline) {
+        const msgs = db.listMessages(snap.team.id);
+        const agents = db.listAgents(snap.team.id);
+        if (
+          msgs.some((m) => m.senderAgentId === pm.id) &&
+          agents.every((a) => a.status === "idle")
+        ) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      const tasks = db.listTasks(snap.team.id);
+      const runs = db.listExecutionRuns(snap.team.id);
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]!.assigneeAgentId).toBe(pm.id);
+      expect(runs).toHaveLength(1);
+      expect(runs[0]!.agentId).toBe(pm.id);
+    } finally {
+      await manager.stop();
+      db.close();
+    }
+  });
+
+  it("skips Architect and QA on simple L1 edits and ignores plain-text @mentions in agent replies", async () => {
+    const db = new NexoDatabase(":memory:");
+    const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-l1"));
+    const manager = new AgentManager({
+      db,
+      git,
+      secrets: { getApiKey: () => undefined },
+      runtimeMode: "demo",
+    });
+    await manager.start();
+
+    try {
+      const snap = await manager.createTeam({
+        name: "单点修改团队",
+        repoPath: os.tmpdir(),
+        templateId: "software-dev-team",
+      });
+      const pm = snap.agents.find((a) => a.role === "pm")!;
+      const architect = snap.agents.find((a) => a.role === "architect")!;
+      const dev = snap.agents.find((a) => a.role === "developer")!;
+      const qa = snap.agents.find((a) => a.role === "qa")!;
+
+      await manager.handleHumanMessage(snap.team.id, "把登录按钮文案里的错别字改一下");
+
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const msgs = db.listMessages(snap.team.id);
+        const agents = db.listAgents(snap.team.id);
+        if (
+          msgs.some((m) => m.senderAgentId === dev.id) &&
+          agents.every((a) => a.status === "idle")
+        ) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
+      }
+
+      // Let any accidental follow-up settle briefly
+      await new Promise((r) => setTimeout(r, 250));
+
+      const tasks = db.listTasks(snap.team.id);
+      const runs = db.listExecutionRuns(snap.team.id);
+      const pmMsg = db.listMessages(snap.team.id).find((m) => m.senderAgentId === pm.id);
+
+      // PM mentioned @架构师 in plain text ("无需 @架构师 介入"), which must NOT wake Architect
+      expect(pmMsg?.content).toContain(`@${architect.name}`);
+      expect(runs.map((r) => r.agentId).sort()).toEqual([pm.id, dev.id].sort());
+      expect(tasks.some((t) => t.assigneeAgentId === architect.id)).toBe(false);
+      expect(tasks.some((t) => t.assigneeAgentId === qa.id)).toBe(false);
+    } finally {
+      await manager.stop();
+      db.close();
+    }
+  });
+
+  it("enforces /quick single-step mode for both direct @Agent and coordinator routing", async () => {
+    const db = new NexoDatabase(":memory:");
+    const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-quick"));
+    const manager = new AgentManager({
+      db,
+      git,
+      secrets: { getApiKey: () => undefined },
+      runtimeMode: "demo",
+    });
+    await manager.start();
+
+    try {
+      const snap = await manager.createTeam({
+        name: "Quick 模式团队",
+        repoPath: os.tmpdir(),
+        templateId: "software-dev-team",
+      });
+      const pm = snap.agents.find((a) => a.role === "pm")!;
+      const architect = snap.agents.find((a) => a.role === "architect")!;
+      const dev = snap.agents.find((a) => a.role === "developer")!;
+      const qa = snap.agents.find((a) => a.role === "qa")!;
+
+      // Empty /quick shows usage hint without creating tasks
+      await manager.handleHumanMessage(snap.team.id, "/quick");
+      expect(db.listTasks(snap.team.id)).toHaveLength(0);
+      expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("/quick");
+
+      // Direct `/quick @研发工程师 ...` executes strictly 1 terminal turn (QA never wakes)
+      await manager.handleHumanMessage(snap.team.id, `/quick @${dev.name} 帮我实现一个临时工具函数`);
+      let deadline = Date.now() + 8_000;
+      while (Date.now() < deadline) {
+        const runs = db.listExecutionRuns(snap.team.id);
+        const agents = db.listAgents(snap.team.id);
+        if (runs.length >= 1 && agents.every((a) => a.status === "idle")) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      await new Promise((r) => setTimeout(r, 200));
+
+      expect(db.listExecutionRuns(snap.team.id).map((r) => r.agentId)).toEqual([dev.id]);
+      expect(db.listTasks(snap.team.id).some((t) => t.assigneeAgentId === qa.id)).toBe(false);
+
+      // Coordinator `/quick ...` (no @mention) caps remainingHops=1 (PM -> Dev terminal, never Architect/QA)
+      await manager.handleHumanMessage(snap.team.id, "/quick 优化导出脚本的日志格式");
+      deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const runs = db.listExecutionRuns(snap.team.id);
+        const agents = db.listAgents(snap.team.id);
+        if (runs.length >= 3 && agents.every((a) => a.status === "idle")) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      await new Promise((r) => setTimeout(r, 200));
+
+      const allRunAgentIds = db.listExecutionRuns(snap.team.id).map((r) => r.agentId);
+      expect(allRunAgentIds).toContain(pm.id);
+      expect(allRunAgentIds).toContain(dev.id);
+      expect(allRunAgentIds).not.toContain(architect.id);
+      expect(allRunAgentIds).not.toContain(qa.id);
+    } finally {
+      await manager.stop();
+      db.close();
+    }
+  });
+});
+
+describe("Shared Memory Governance & Human Intervention", () => {
+  it("supports /memory add, /memory unverified, human edit lock protection, and MCP conflict interception", async () => {
+    const db = new NexoDatabase(":memory:");
+    const git = new GitWorktreeManager(path.join(os.tmpdir(), "nexo-test-wt-memgov"));
+    const manager = new AgentManager({
+      db,
+      git,
+      secrets: { getApiKey: () => undefined },
+      runtimeMode: "demo",
+    });
+
+    const memoryEvents: string[] = [];
+    manager.on("stream", (ev) => {
+      if (ev.type === "memory.changed") {
+        memoryEvents.push(ev.action);
+      }
+    });
+
+    await manager.start();
+    try {
+      const snap = await manager.createTeam({
+        name: "记忆治理测试团队",
+        repoPath: os.tmpdir(),
+        templateId: "software-dev-team",
+      });
+      const dev = snap.agents.find((a) => a.role === "developer")!;
+
+      // 1. Human adds locked authoritative memory via /memory add
+      await manager.handleHumanMessage(
+        snap.team.id,
+        "/memory add api_contract 鉴权规范 :: 必须使用 Authorization Bearer Header，禁止放 URL Query"
+      );
+      const addedMsg = db.listMessages(snap.team.id).at(-1)?.content ?? "";
+      expect(addedMsg).toContain("已创建人类权威记忆");
+      const created = db.listMemories(snap.team.id).find((m) => m.title === "鉴权规范");
+      expect(created?.locked).toBe(true);
+      expect(created?.trustLevel).toBe("human_authored");
+
+      // 2. AI writes an unlocked memory via MCP -> applies immediately (default auto_apply)
+      const run = db.createExecutionRun({
+        teamId: snap.team.id,
+        agentId: dev.id,
+        runtime: dev.runtime,
+      });
+      const token = manager.mcp.signRunToken({
+        teamId: snap.team.id,
+        agentId: dev.id,
+        runId: run.id,
+        taskId: null,
+        allowAssignTask: false,
+      });
+      const resNew = await fetch(`${manager.mcp.getUrl()}/call`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: "write_shared_memory",
+          arguments: {
+            category: "coding_standard",
+            title: "日志格式规范",
+            content: "统一使用结构化 JSON 日志",
+            reason: "便于日志采集",
+          },
+        }),
+      });
+      const bodyNew = (await resNew.json()) as { ok: boolean; applied: boolean; status: string };
+      expect(bodyNew.ok).toBe(true);
+      expect(bodyNew.applied).toBe(true);
+      expect(bodyNew.status).toBe("applied");
+
+      // /memory unverified surfaces the AI-generated entry
+      await manager.handleHumanMessage(snap.team.id, "/memory unverified");
+      expect(db.listMessages(snap.team.id).at(-1)?.content).toContain("日志格式规范");
+
+      // 3. AI tries to overwrite human-locked memory via MCP -> queued as pending_review conflict
+      const resLocked = await fetch(`${manager.mcp.getUrl()}/call`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: "write_shared_memory",
+          arguments: {
+            category: "api_contract",
+            title: "鉴权规范",
+            content: "允许通过 URL Query 传 token",
+            reason: "调试方便",
+          },
+        }),
+      });
+      const bodyLocked = (await resLocked.json()) as {
+        ok: boolean;
+        applied: boolean;
+        status: string;
+        revisionId: string;
+      };
+      expect(bodyLocked.ok).toBe(true);
+      expect(bodyLocked.applied).toBe(false);
+      expect(bodyLocked.status).toBe("pending_review");
+
+      // Original human content stays intact; pending revision is visible in snapshot
+      expect(db.getMemory(created!.id)?.content).toContain("禁止放 URL Query");
+      expect(manager.getTeamSnapshot(snap.team.id).pendingMemoryRevisions).toHaveLength(1);
+
+      // Human rejects the bad AI proposal
+      manager.rejectMemoryRevision(bodyLocked.revisionId, "存在安全风险");
+      expect(manager.getTeamSnapshot(snap.team.id).pendingMemoryRevisions).toHaveLength(0);
+      expect(memoryEvents).toContain("entry_created");
+      expect(memoryEvents).toContain("conflict_created");
+      expect(memoryEvents).toContain("conflict_resolved");
+    } finally {
+      await manager.stop();
+      db.close();
     }
   });
 });

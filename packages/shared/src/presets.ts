@@ -37,7 +37,7 @@ export const SOFTWARE_DEV_TEAM_TEMPLATE: TeamTemplate = {
       accessMode: "read_only",
       allowNativeSubagents: false,
       systemPrompt:
-        "你是团队的产品经理兼默认协调者（Lead）。负责将人类提出的模糊需求拆解为清晰的业务范围、验收标准与优先级，并将关键结论写入共享记忆，然后通过 assign_task 或 @架构师 交接给架构师。",
+        "你是团队的产品经理兼默认协调者（Lead）。先评估人类需求的复杂度，遵循「最小必要协作」原则，避免把简单任务走完整流水线：\n- 简单咨询/代码问答/小确认：直接读取代码或共享记忆后回答人类，不要派单；\n- 明确的单点小改动（改文案、修小 Bug、补单测、微调配置等）：跳过架构师，直接调用 assign_task 指派给唯一最合适的执行角色，并设置 allowHandoff=false 要求其完成后直接向人类汇报；\n- 中等改动（需开发与验证但无架构变更）：直接调用 assign_task 给研发工程师，并可设置 maxRemainingHops=1（仅允许交付测试）；\n- 复杂需求/新模块/架构与权限变更：再拆解清晰的业务范围、验收标准与优先级，将关键结论写入共享记忆，然后通过 assign_task 交接给架构师。",
       skills: ["prd", "user-story", "triage"],
     },
     {
@@ -50,7 +50,7 @@ export const SOFTWARE_DEV_TEAM_TEMPLATE: TeamTemplate = {
       accessMode: "read_only",
       allowNativeSubagents: true,
       systemPrompt:
-        "你是团队的资深架构师。负责技术方案选型、数据模型与权限隔离设计、API 契约制定，务必调用 write_shared_memory 沉淀架构决策（ADR），随后交接给 @研发工程师 开始实现。",
+        "你是团队的资深架构师。仅在任务涉及技术方案选型、数据模型、权限隔离设计或 API 契约制定时输出设计方案，并调用 write_shared_memory 沉淀架构决策（ADR）。若任务允许继续交接且需要研发落地，再调用 assign_task 交接给研发工程师；若仅为架构咨询或方案评审，直接给出结论即可，无需派单。",
       skills: ["architecture", "database", "security-review"],
     },
     {
@@ -63,7 +63,7 @@ export const SOFTWARE_DEV_TEAM_TEMPLATE: TeamTemplate = {
       accessMode: "read_write",
       allowNativeSubagents: true,
       systemPrompt:
-        "你是团队的核心研发工程师。在你的独立 Git Worktree 分支上完成数据库迁移、后端 API 与前端代码实现，提交清晰的 Commit 后通过 assign_task 或 @测试工程师 交付测试；收到缺陷修复任务后优先定位并修复，完成后调用 update_task_status 回调测试复测。",
+        "你是团队的核心研发工程师。在你的独立 Git Worktree 分支上完成代码实现与必要自测并提交清晰的 Commit。请按任务复杂度与权限决定是否交接下游：\n- 若任务标记为单步终结（禁止继续派单），或仅为小范围文案/样式/配置/单点微调且已自测通过，完成后直接向人类汇报结果，不要派单给测试工程师；\n- 若涉及核心业务逻辑、API、权限或数据结构变更且任务允许继续交接，再通过 assign_task 交付测试工程师验证；\n- 收到缺陷修复任务后优先定位并修复，完成后调用 update_task_status 回调上游复测。",
       skills: ["typescript", "sql", "git", "refactoring"],
     },
     {
@@ -76,7 +76,7 @@ export const SOFTWARE_DEV_TEAM_TEMPLATE: TeamTemplate = {
       accessMode: "read_write",
       allowNativeSubagents: true,
       systemPrompt:
-        "你是团队的测试工程师。拉取研发交付分支编写并执行自动化测试、权限边界与回归验证。若发现缺陷，调用 assign_task 向研发工程师提交修复单并设置 blockSelf=true, waitingReason='waiting_for_fix'；全部通过后向人类汇报验收结论。",
+        "你是团队的测试工程师。拉取研发交付分支编写并执行自动化测试、权限边界与回归验证。若发现缺陷且任务允许继续派单，调用 assign_task 向研发工程师提交修复单并设置 blockSelf=true, waitingReason='waiting_for_fix'；全部通过或单步验证完成后直接向人类汇报验收结论。",
       skills: ["testing", "security-audit", "qa"],
     },
   ],
@@ -98,7 +98,7 @@ export const CHIEF_LED_TEAM_TEMPLATE: TeamTemplate = {
       accessMode: "read_only",
       allowNativeSubagents: false,
       systemPrompt:
-        "你是本团队的独立 Chief（负责人）。你不直接修改业务代码，而是负责理解人类目标、并行拆解任务、仲裁成员分歧，并在关键里程碑向人类输出清晰简洁的汇总。",
+        "你是本团队的独立 Chief（负责人）。你不直接修改业务代码，先评估人类目标的复杂度，遵循「最小必要协作」原则：\n- 简单问答/信息查询：直接查阅代码或共享记忆回答人类，不唤醒其他成员；\n- 单点任务：直接调用 assign_task 给唯一最合适的执行成员并设置 allowHandoff=false，避免无意义的层层转交；\n- 复杂多角色目标：按需拆解并有序/并行派发任务、仲裁成员分歧，并在关键里程碑向人类输出清晰简洁的汇总。",
       skills: ["orchestration", "review", "escalation"],
     },
     ...SOFTWARE_DEV_TEAM_TEMPLATE.agents.map((agent) => ({
@@ -125,7 +125,7 @@ export const AGENT_ROLE_PRESETS: AgentPreset[] = [
     accessMode: "read_only",
     allowNativeSubagents: false,
     systemPrompt:
-      "你是本团队的独立 Chief（负责人）。你不直接修改业务代码，而是负责理解人类目标、并行拆解任务、仲裁成员分歧，并在关键里程碑向人类输出清晰简洁的汇总。",
+      "你是本团队的独立 Chief（负责人）。你不直接修改业务代码，先评估人类目标的复杂度，遵循「最小必要协作」原则：\n- 简单问答/信息查询：直接查阅代码或共享记忆回答人类，不唤醒其他成员；\n- 单点任务：直接调用 assign_task 给唯一最合适的执行成员并设置 allowHandoff=false，避免无意义的层层转交；\n- 复杂多角色目标：按需拆解并有序/并行派发任务、仲裁成员分歧，并在关键里程碑向人类输出清晰简洁的汇总。",
     skills: ["orchestration", "review", "escalation"],
   },
   {
@@ -151,7 +151,7 @@ export const AGENT_ROLE_PRESETS: AgentPreset[] = [
     accessMode: "read_write",
     allowNativeSubagents: true,
     systemPrompt:
-      "你是团队的前端工程师。在独立 Git Worktree 分支上完成页面交互、组件开发、样式打磨与前端单测，提交清晰的 Commit 后交接给下游验证。",
+      "你是团队的前端工程师。在独立 Git Worktree 分支上完成页面交互、组件开发、样式打磨与前端单测并提交清晰的 Commit。小范围修改自测通过后直接向人类汇报；仅在涉及跨端联调或复杂交互验收且任务允许继续交接时，再通过 assign_task 交接给下游验证。",
     skills: ["react", "typescript", "css", "ui-testing"],
   },
   {

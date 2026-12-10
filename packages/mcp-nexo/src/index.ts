@@ -9,6 +9,7 @@ export interface McpRunContext {
   runId: string;
   taskId: string | null;
   allowAssignTask: boolean;
+  remainingHops?: number | null;
   exp: number;
 }
 
@@ -27,6 +28,8 @@ export interface NexoToolHandlers {
       commitSha?: string;
       blockSelf?: boolean;
       waitingReason?: WaitingReason;
+      allowHandoff?: boolean;
+      maxRemainingHops?: number;
     }
   ): Promise<unknown>;
   updateTaskStatus(
@@ -49,7 +52,13 @@ export interface NexoToolHandlers {
   ): Promise<unknown>;
   writeSharedMemory(
     ctx: McpRunContext,
-    args: { category: MemoryCategory; title: string; content: string }
+    args: {
+      category: MemoryCategory;
+      title: string;
+      content: string;
+      memoryId?: string;
+      reason?: string;
+    }
   ): Promise<unknown>;
 }
 
@@ -74,7 +83,8 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "send_message",
-    description: "Post a message to the team group chat. Supports @mentioning another role.",
+    description:
+      "Post a message to the team group chat. Mentioning another role in plain text is for display only and does NOT wake them; use assign_task when you explicitly need to delegate work.",
     inputSchema: {
       type: "object",
       properties: {
@@ -88,7 +98,7 @@ const TOOL_DEFINITIONS = [
   {
     name: "assign_task",
     description:
-      "Create a structured task and wake the target agent. Set blockSelf=true with waitingReason='waiting_for_fix' when waiting for a bug fix.",
+      "Create a structured task and wake the target agent. For simple single-step tasks, set allowHandoff=false (or maxRemainingHops=0) so the target completes the work and replies directly to the human without triggering the full pipeline. Set blockSelf=true with waitingReason='waiting_for_fix' when waiting for a bug fix.",
     inputSchema: {
       type: "object",
       properties: {
@@ -100,6 +110,16 @@ const TOOL_DEFINITIONS = [
         commitSha: { type: "string" },
         blockSelf: { type: "boolean" },
         waitingReason: { type: "string", enum: ["waiting_for_fix", "waiting_for_dependency"] },
+        allowHandoff: {
+          type: "boolean",
+          description:
+            "Whether the assignee may further delegate tasks downstream (default true). Set false for simple single-agent tasks so the assignee reports directly to the human.",
+        },
+        maxRemainingHops: {
+          type: "number",
+          description:
+            "Optional cap on additional downstream handoffs allowed after this assignment (0 = terminal / no further handoff, 1 = allow one downstream handoff such as Dev -> QA).",
+        },
       },
       required: ["toAgentId", "title", "description"],
     },
@@ -154,7 +174,8 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "write_shared_memory",
-    description: "Persist an important project decision, contract, or postmortem to shared team memory.",
+    description:
+      "Persist a durable project decision, API contract, coding standard, or postmortem to shared team memory (avoid saving temporary progress logs). Unlocked entries take effect immediately; human-locked entries are queued as pending diff proposals for human review.",
     inputSchema: {
       type: "object",
       properties: {
@@ -164,6 +185,14 @@ const TOOL_DEFINITIONS = [
         },
         title: { type: "string" },
         content: { type: "string" },
+        memoryId: {
+          type: "string",
+          description: "Optional existing memory ID to update explicitly instead of matching by title.",
+        },
+        reason: {
+          type: "string",
+          description: "Optional concise rationale for adding or updating this shared memory.",
+        },
       },
       required: ["category", "title", "content"],
     },
@@ -362,10 +391,11 @@ export class NexoMcpServer {
       case "send_message":
         return this.handlers.sendMessage(ctx, args as { content: string; mentions?: string[] });
       case "assign_task":
-        if (!ctx.allowAssignTask) {
+        if (!ctx.allowAssignTask || ctx.remainingHops === 0) {
           return {
             ok: false,
-            error: "assign_task is disabled in escalation/summary mode. Please summarize directly for the human operator.",
+            error:
+              "assign_task is disabled for this turn (single-step terminal or summary mode). Please complete the work and reply directly to the human operator without delegating further.",
           };
         }
         return this.handlers.assignTask(ctx, args as Parameters<NexoToolHandlers["assignTask"]>[1]);

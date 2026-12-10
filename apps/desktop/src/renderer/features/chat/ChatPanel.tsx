@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   AtSign,
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -1813,6 +1814,9 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
   }
 
   const toolSteps = message.metadata.toolSteps ?? [];
+  const memoryEvents = message.metadata.memoryEvents ?? [];
+  const recalledMemories = message.metadata.recalledMemories ?? [];
+  const openMemoryInspector = useNexoStore((s) => s.openMemoryInspector);
 
   return (
     <div className="flex items-start gap-3">
@@ -1832,6 +1836,62 @@ function MessageRow({ message, agent }: { message: Message; agent?: Agent }) {
 
         <div className="rounded-[6px] border border-hairline bg-card px-4 py-3 text-[13.5px] leading-[1.6] tracking-[-0.005em] text-charcoal">
           <MarkdownContent content={message.content} />
+
+          {(memoryEvents.length > 0 || recalledMemories.length > 0) && (
+            <div className="mt-3 space-y-1.5 border-t border-hairline pt-2.5">
+              {memoryEvents.map((ev) => (
+                <div
+                  key={ev.revisionId}
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-2 rounded-[6px] border px-2.5 py-1.5 text-[11px]",
+                    ev.action === "pending_review"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                      : "border-hairline bg-soft-cloud text-charcoal"
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Brain className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {ev.action === "pending_review"
+                        ? `锁定保护 · 提议修改「${ev.title}」（待确认）`
+                        : `已写入共享记忆「${ev.title}」${ev.version ? ` (v${ev.version})` : ""}`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openMemoryInspector({
+                        memoryId: ev.memoryId,
+                        subTab: ev.action === "pending_review" ? "conflicts" : "active",
+                      })
+                    }
+                    className="shrink-0 rounded-full border border-hairline bg-canvas px-2 py-0.5 text-[10.5px] font-medium text-ink transition-colors hover:bg-soft-cloud cursor-pointer"
+                  >
+                    {ev.action === "pending_review" ? "查看 Diff" : "复核 / 纠正"}
+                  </button>
+                </div>
+              ))}
+
+              {recalledMemories.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-steel">
+                  <Brain className="h-3 w-3 shrink-0" />
+                  <span>参考记忆：</span>
+                  {recalledMemories.map((rm) => (
+                    <button
+                      key={`${rm.memoryId}-${rm.version}`}
+                      type="button"
+                      title="点击在记忆面板查看、编辑或停用"
+                      onClick={() => openMemoryInspector({ memoryId: rm.memoryId, subTab: "active" })}
+                      className="inline-flex max-w-[200px] items-center gap-1 rounded-full border border-hairline bg-soft-cloud px-2 py-0.5 text-[10.5px] text-charcoal transition-colors hover:border-ink/40 hover:text-ink cursor-pointer"
+                    >
+                      <span className="truncate">{rm.title}</span>
+                      <span className="shrink-0 font-mono text-[9.5px] text-steel">v{rm.version}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {toolSteps.length > 0 && (
             <Collapsible className="mt-3 border-t border-hairline pt-2.5">

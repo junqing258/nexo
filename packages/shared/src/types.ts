@@ -26,6 +26,34 @@ export type MemoryCategory =
   | "coding_standard"
   | "general";
 
+export type MemoryStatus = "active" | "disabled" | "archived";
+
+export type MemoryTrustLevel = "human_authored" | "human_verified" | "ai_unverified";
+
+export type MemoryProposalKind =
+  | "ai_create"
+  | "ai_update"
+  | "session_compaction"
+  | "human_create"
+  | "human_edit"
+  | "rollback";
+
+export type MemoryRevisionStatus =
+  | "applied"
+  | "pending"
+  | "approved"
+  | "approved_with_edits"
+  | "rejected"
+  | "superseded";
+
+export type MemoryReviewMode = "auto_apply" | "review_required";
+
+export interface TeamMemoryPolicy {
+  reviewMode: MemoryReviewMode;
+  lockHumanEdits: boolean;
+  injectCorrectionNotice: boolean;
+}
+
 export type NotifyEventType =
   | "approval_required"
   | "guardrail_triggered"
@@ -101,6 +129,7 @@ export interface Team {
   coordinatorMode: CoordinatorMode;
   coordinatorAgentId: string | null;
   budgetPolicy: TeamBudgetPolicy;
+  memoryPolicy: TeamMemoryPolicy;
   archivedAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -160,6 +189,23 @@ export interface MessageAttachment {
   kind: AttachmentKind;
 }
 
+export interface MessageMemoryEvent {
+  action: "applied" | "pending_review";
+  memoryId: string | null;
+  revisionId: string;
+  title: string;
+  category: MemoryCategory;
+  version?: number;
+}
+
+export interface MessageRecalledMemory {
+  memoryId: string;
+  title: string;
+  category: MemoryCategory;
+  version: number;
+  trustLevel: MemoryTrustLevel;
+}
+
 export interface MessageMetadata {
   thinking?: string;
   toolSteps?: MessageToolStep[];
@@ -169,6 +215,8 @@ export interface MessageMetadata {
   approvalId?: string;
   guardrailType?: string;
   escalateOptions?: string[];
+  memoryEvents?: MessageMemoryEvent[];
+  recalledMemories?: MessageRecalledMemory[];
   slashCommand?: {
     name: string;
     kind: SlashCommandKind;
@@ -255,10 +303,65 @@ export interface MemoryEntry {
   category: MemoryCategory;
   title: string;
   content: string;
+  status: MemoryStatus;
+  trustLevel: MemoryTrustLevel;
+  pinned: boolean;
+  locked: boolean;
+  authorType: "human" | "agent";
   authorAgentId: string | null;
+  activeRevisionId: string | null;
   version: number;
+  lastVerifiedAt: number | null;
+  hitCount: number;
+  lastRecalledAt: number | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface MemoryRevision {
+  id: string;
+  teamId: string;
+  memoryId: string | null;
+  revisionNo: number | null;
+  proposalKind: MemoryProposalKind;
+  status: MemoryRevisionStatus;
+  baseVersion: number | null;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  changeSummary: string | null;
+  proposerType: "human" | "agent" | "system";
+  proposerAgentId: string | null;
+  sourceRunId: string | null;
+  sourceTaskId: string | null;
+  sourceMessageId: string | null;
+  reviewNote: string | null;
+  reviewedAt: number | null;
+  createdAt: number;
+}
+
+export interface MemoryRecallSummary {
+  id: number;
+  memoryId: string;
+  memoryVersion: number;
+  agentId: string;
+  runId: string;
+  channel: "context_builder" | "mcp_read";
+  createdAt: number;
+}
+
+export interface MemoryHistoryDetail {
+  entry: MemoryEntry;
+  revisions: MemoryRevision[];
+  recentRecalls: MemoryRecallSummary[];
+  affectedAgentIds: string[];
+}
+
+export interface MemoryWriteResult {
+  applied: boolean;
+  status: "applied" | "pending_review";
+  entry: MemoryEntry | null;
+  revision: MemoryRevision;
 }
 
 export interface ApprovalRequest {

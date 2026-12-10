@@ -343,4 +343,132 @@ describe("@nexo/storage-sqlite NexoDatabase", () => {
 
     db.close();
   });
+
+  it("supports default-active memory writes, human edit/lock conflict interception, soft disable, rollback, and correction tracking", () => {
+    const db = new NexoDatabase(":memory:");
+    const team = db.createTeam({ name: "Memory Governance Team", repoPath: "/tmp/repo" });
+    const architect = db.createAgent(team.id, {
+      name: "架构师",
+      role: "architect",
+      systemPrompt: "arch",
+      runtime: "claude",
+    });
+    const dev = db.createAgent(team.id, {
+      name: "研发工程师",
+      role: "developer",
+      systemPrompt: "dev",
+      runtime: "codex",
+    });
+
+    // 1. Default auto_apply: AI write takes effect immediately as ai_unverified with applied revision
+    const r1 = db.proposeOrApplyMemory({
+      teamId: team.id,
+      category: "architecture_decision",
+      title: "多租户隔离方案",
+      content: "使用 tenant_id 字段做 RLS 隔离",
+      authorAgentId: architect.id,
+      reason: "初版架构设计",
+    });
+    expect(r1.applied).toBe(true);
+    expect(r1.status).toBe("applied");
+    expect(r1.entry?.trustLevel).toBe("ai_unverified");
+    expect(r1.entry?.locked).toBe(false);
+    expect(r1.entry?.version).toBe(1);
+
+    // Record recall by Dev on v1
+    const devRun = db.createExecutionRun({ teamId: team.id, agentId: dev.id, runtime: "codex" });
+    db.recordMemoryRecalls({
+      teamId: team.id,
+      agentId: dev.id,
+      runId: devRun.id,
+      channel: "context_builder",
+      entries: [r1.entry!],
+    });
+    expect(db.getMemory(r1.entry!.id)?.hitCount).toBe(1);
+
+    // 2. Human edits and corrects memory -> version=2, human_verified, auto-locked
+    const edited = db.updateHumanMemory(r1.entry!.id, {
+      content: "租户字段统一为 org_id，禁止使用 tenant_id",
+      reason: "纠正租户字段命名",
+    });
+    expect(edited.version).toBe(2);
+    expect(edited.trustLevel).toBe("human_verified");
+    expect(edited.locked).toBe(true);
+
+    // Dev should now receive a correction notice referencing v1 -> v2
+    const corrections = db.listMemoryCorrectionsForAgent(team.id, dev.id);
+    expect(corrections).toHaveLength(1);
+    expect(corrections[0]!.recalledVersion).toBe(1);
+    expect(corrections[0]!.entry.version).toBe(2);
+    expect(corrections[0]!.latestChangeSummary).toBe("纠正租户字段命名");
+
+    // 3. AI tries to overwrite locked memory -> active entry stays untouched, pending revision created
+    const conflict1 = db.proposeOrApplyMemory({
+      teamId: team.id,
+      category: "architecture_decision",
+      title: "多租户隔离方案",
+      content: "改回 tenant_id",
+      authorAgentId: dev.id,
+      reason: "误判字段",
+    });
+    expect(conflict1.applied).toBe(false);
+    expect(conflict1.status).toBe("pending_review");
+    expect(db.getMemory(edited.id)?.content).toBe("租户字段统一为 org_id，禁止使用 tenant_id");
+    expect(db.listPendingMemoryRevisions(team.id)).toHaveLength(1);
+
+    // Second write by same agent supersedes first pending revision instead of spamming
+    const conflict2 = db.proposeOrApplyMemory({
+      teamId: team.id,
+      category: "architecture_decision",
+      title: "多租户隔离方案",
+      content: "建议使用 org_id + composite index",
+      authorAgentId: dev.id,
+      reason: "补充复合索引建议",
+    });
+    expect(db.listPendingMemoryRevisions(team.id)).toHaveLength(1);
+    expect(db.getMemoryRevision(conflict1.revision.id)?.status).toBe("superseded");
+
+    // Human approves with edits -> v3, locked, status=approved_with_edits
+    const approved = db.approveMemoryRevision(conflict2.revision.id, {
+      content: "租户字段统一为 org_id，并在所有租户表建立 (org_id, id) 复合索引",
+      reviewNote: "采纳索引建议",
+    });
+    expect(approved.entry.version).toBe(3);
+    expect(approved.revision.status).toBe("approved_with_edits");
+    expect(db.listPendingMemoryRevisions(team.id)).toHaveLength(0);
+
+    // 4. Soft disable removes from searchMemories (FTS5 + LIKE), re-enabling restores it
+    db.setMemoryStatus(edited.id, "disabled");
+    expect(db.searchMemories(team.id, "org_id")).toHaveLength(0);
+    expect(db.searchMemories(team.id, "多租户")).toHaveLength(0);
+
+    db.setMemoryStatus(edited.id, "active");
+    expect(db.searchMemories(team.id, "org_id")).toHaveLength(1);
+
+    // 5. Rollback to v1 restores v1 content as v4 and stays locked
+    const history = db.getMemoryHistory(edited.id)!;
+    const v1Rev = history.revisions.find((r) => r.revisionNo === 1)!;
+    const rolled = db.rollbackMemory(edited.id, v1Rev.id, { reason: "测试回滚" });
+    expect(rolled.version).toBe(4);
+    expect(rolled.content).toBe("使用 tenant_id 字段做 RLS 隔离");
+    expect(rolled.locked).toBe(true);
+    expect(db.searchMemories(team.id, "tenant_id")).toHaveLength(1);
+
+    // 6. Strict review_required mode queues even new unlocked memories
+    db.updateTeam(team.id, { memoryPolicy: { reviewMode: "review_required" } });
+    const strictProposal = db.proposeOrApplyMemory({
+      teamId: team.id,
+      category: "coding_standard",
+      title: "严格模式测试",
+      content: "需要人类先审核",
+      authorAgentId: architect.id,
+    });
+    expect(strictProposal.applied).toBe(false);
+    expect(db.searchMemories(team.id, "严格模式测试")).toHaveLength(0);
+    const rejected = db.rejectMemoryRevision(strictProposal.revision.id, "不需要");
+    expect(rejected.status).toBe("rejected");
+    expect(db.listPendingMemoryRevisions(team.id)).toHaveLength(0);
+
+    db.close();
+  });
 });

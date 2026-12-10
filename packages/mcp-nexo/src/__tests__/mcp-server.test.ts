@@ -82,9 +82,14 @@ describe("@nexo/mcp-nexo NexoMcpServer", () => {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
     });
-    const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
+    const listJson = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; inputSchema?: { properties?: Record<string, unknown> } }> };
+    };
     expect(listJson.result.tools.map((t) => t.name)).toContain("assign_task");
     expect(listJson.result.tools.map((t) => t.name)).toContain("escalate_to_coordinator");
+    const assignTool = listJson.result.tools.find((t) => t.name === "assign_task");
+    expect(assignTool?.inputSchema?.properties).toHaveProperty("allowHandoff");
+    expect(assignTool?.inputSchema?.properties).toHaveProperty("maxRemainingHops");
 
     // tools/call with allowAssignTask: false (escalation summary mode) must block assign_task
     const restrictedToken = server.signRunToken({
@@ -105,6 +110,28 @@ describe("@nexo/mcp-nexo NexoMcpServer", () => {
     const callJson = (await callRes.json()) as { ok: boolean; error: string };
     expect(callJson.ok).toBe(false);
     expect(callJson.error).toContain("disabled");
+    expect(handlers.assignTask).not.toHaveBeenCalled();
+
+    // tools/call with remainingHops: 0 (terminal step) must also block assign_task
+    const terminalToken = server.signRunToken({
+      teamId: "t1",
+      agentId: "dev",
+      runId: "r3",
+      taskId: "task-1",
+      allowAssignTask: true,
+      remainingHops: 0,
+    });
+    const termRes = await fetch(`${url}/call`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${terminalToken}` },
+      body: JSON.stringify({
+        name: "assign_task",
+        arguments: { toAgentId: "qa", title: "Extra handoff", description: "Should be blocked" },
+      }),
+    });
+    const termJson = (await termRes.json()) as { ok: boolean; error: string };
+    expect(termJson.ok).toBe(false);
+    expect(termJson.error).toContain("disabled");
     expect(handlers.assignTask).not.toHaveBeenCalled();
   });
 });

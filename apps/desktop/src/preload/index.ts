@@ -61,7 +61,18 @@ const api: NexoDesktopApi = {
     decide: (approvalId, approved, note) => ipcRenderer.invoke("nexo:approval:decide", approvalId, approved, note),
   },
   memory: {
-    list: (teamId) => ipcRenderer.invoke("nexo:memory:list", teamId),
+    list: (teamId, opts) => ipcRenderer.invoke("nexo:memory:list", teamId, opts),
+    listPendingRevisions: (teamId) => ipcRenderer.invoke("nexo:memory:listPendingRevisions", teamId),
+    getHistory: (memoryId) => ipcRenderer.invoke("nexo:memory:getHistory", memoryId),
+    create: (teamId, input) => ipcRenderer.invoke("nexo:memory:create", teamId, input),
+    update: (memoryId, input) => ipcRenderer.invoke("nexo:memory:update", memoryId, input),
+    verify: (memoryId, opts) => ipcRenderer.invoke("nexo:memory:verify", memoryId, opts),
+    setStatus: (memoryId, status, opts) => ipcRenderer.invoke("nexo:memory:setStatus", memoryId, status, opts),
+    setFlags: (memoryId, flags) => ipcRenderer.invoke("nexo:memory:setFlags", memoryId, flags),
+    rollback: (memoryId, targetRevisionId, opts) =>
+      ipcRenderer.invoke("nexo:memory:rollback", memoryId, targetRevisionId, opts),
+    approveRevision: (revisionId, edits) => ipcRenderer.invoke("nexo:memory:approveRevision", revisionId, edits),
+    rejectRevision: (revisionId, reviewNote) => ipcRenderer.invoke("nexo:memory:rejectRevision", revisionId, reviewNote),
     delete: (memoryId) => ipcRenderer.invoke("nexo:memory:delete", memoryId),
   },
   metrics: {

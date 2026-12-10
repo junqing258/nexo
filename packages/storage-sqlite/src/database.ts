@@ -8,11 +8,22 @@ import type {
   AgentContextUsage,
   AgentStatus,
   ApprovalRequest,
+  ApproveMemoryRevisionEdits,
   CoordinatorMode,
   CreateAgentInput,
+  CreateMemoryInput,
   ExecutionRun,
   MemoryCategory,
   MemoryEntry,
+  MemoryHistoryDetail,
+  MemoryListOptions,
+  MemoryProposalKind,
+  MemoryRecallSummary,
+  MemoryRevision,
+  MemoryRevisionStatus,
+  MemoryStatus,
+  MemoryTrustLevel,
+  MemoryWriteResult,
   Message,
   MessageMetadata,
   NotificationChannel,
@@ -24,8 +35,10 @@ import type {
   TaskStatus,
   Team,
   TeamBudgetPolicy,
+  TeamMemoryPolicy,
   TeamMetricsSummary,
   UpdateAgentInput,
+  UpdateMemoryInput,
   UpdateTeamInput,
   UpsertNotificationChannelInput,
   WaitingReason,
@@ -50,6 +63,12 @@ const DEFAULT_BUDGET_POLICY: TeamBudgetPolicy = {
   dailyUsdLimit: 20,
   maxHops: 10,
   maxPingPong: 3,
+};
+
+const DEFAULT_MEMORY_POLICY: TeamMemoryPolicy = {
+  reviewMode: "auto_apply",
+  lockHumanEdits: true,
+  injectCorrectionNotice: true,
 };
 
 const DEFAULT_AGENT_BUDGET: AgentBudgetConfig = {
@@ -105,6 +124,84 @@ export class NexoDatabase {
     }
     if (!runCols.some((c) => c.name === "context_window_tokens")) {
       this.db.exec("ALTER TABLE execution_runs ADD COLUMN context_window_tokens INTEGER NULL");
+    }
+
+    const teamCols = this.db.prepare("PRAGMA table_info(teams)").all() as SqlRow[];
+    if (!teamCols.some((c) => c.name === "memory_policy_json")) {
+      this.db.exec(
+        `ALTER TABLE teams ADD COLUMN memory_policy_json TEXT NOT NULL DEFAULT '${JSON.stringify(DEFAULT_MEMORY_POLICY)}'`
+      );
+    }
+
+    const memCols = this.db.prepare("PRAGMA table_info(memory_entries)").all() as SqlRow[];
+    if (!memCols.some((c) => c.name === "status")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+    }
+    if (!memCols.some((c) => c.name === "trust_level")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN trust_level TEXT NOT NULL DEFAULT 'ai_unverified'");
+    }
+    if (!memCols.some((c) => c.name === "pinned")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!memCols.some((c) => c.name === "locked")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN locked INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!memCols.some((c) => c.name === "author_type")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN author_type TEXT NOT NULL DEFAULT 'agent'");
+    }
+    if (!memCols.some((c) => c.name === "active_revision_id")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN active_revision_id TEXT NULL");
+    }
+    if (!memCols.some((c) => c.name === "last_verified_at")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN last_verified_at INTEGER NULL");
+    }
+    if (!memCols.some((c) => c.name === "hit_count")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN hit_count INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!memCols.some((c) => c.name === "last_recalled_at")) {
+      this.db.exec("ALTER TABLE memory_entries ADD COLUMN last_recalled_at INTEGER NULL");
+    }
+
+    // Indexes referencing newly migrated columns
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_memory_entries_team_status ON memory_entries(team_id, status, pinned DESC, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_memory_revisions_team_pending ON memory_revisions(team_id, status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_memory_revisions_memory ON memory_revisions(memory_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_memory_recall_run ON memory_recall_logs(run_id);
+      CREATE INDEX IF NOT EXISTS idx_memory_recall_agent_mem ON memory_recall_logs(agent_id, memory_id, created_at DESC);
+    `);
+
+    // Backfill baseline revisions for any legacy memory_entries lacking active_revision_id
+    const unlinked = this.db
+      .prepare("SELECT * FROM memory_entries WHERE active_revision_id IS NULL")
+      .all() as SqlRow[];
+    for (const row of unlinked) {
+      const revId = crypto.randomUUID();
+      const authorType = row.author_type === "human" ? "human" : "agent";
+      this.db
+        .prepare(
+          `INSERT INTO memory_revisions
+           (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+            category, title, content, change_summary, proposer_type, proposer_agent_id,
+            source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+           VALUES (?, ?, ?, ?, ?, 'applied', NULL, ?, ?, ?, NULL, ?, ?, NULL, NULL, NULL, NULL, NULL, ?)`
+        )
+        .run(
+          revId,
+          String(row.team_id),
+          String(row.id),
+          Number(row.version ?? 1),
+          authorType === "human" ? "human_create" : "ai_create",
+          String(row.category),
+          String(row.title),
+          String(row.content),
+          authorType,
+          row.author_agent_id ? String(row.author_agent_id) : null,
+          Number(row.updated_at ?? row.created_at ?? Date.now())
+        );
+      this.db
+        .prepare("UPDATE memory_entries SET active_revision_id = ? WHERE id = ?")
+        .run(revId, String(row.id));
     }
   }
 
@@ -176,8 +273,8 @@ export class NexoDatabase {
     this.db
       .prepare(
         `INSERT INTO teams
-         (id, name, repo_path, default_branch, coordinator_mode, coordinator_agent_id, budget_policy_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+         (id, name, repo_path, default_branch, coordinator_mode, coordinator_agent_id, budget_policy_json, memory_policy_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -186,6 +283,7 @@ export class NexoDatabase {
         input.defaultBranch ?? "main",
         input.coordinatorMode ?? "role_lead",
         JSON.stringify(DEFAULT_BUDGET_POLICY),
+        JSON.stringify(DEFAULT_MEMORY_POLICY),
         now,
         now
       );
@@ -200,6 +298,10 @@ export class NexoDatabase {
       ...current.budgetPolicy,
       ...(patch.budgetPolicy ?? {}),
     };
+    const nextMemoryPolicy: TeamMemoryPolicy = {
+      ...current.memoryPolicy,
+      ...(patch.memoryPolicy ?? {}),
+    };
     const nextCoordId =
       patch.coordinatorAgentId !== undefined ? patch.coordinatorAgentId : current.coordinatorAgentId;
     const nextCoordMode = patch.coordinatorMode ?? current.coordinatorMode;
@@ -207,7 +309,7 @@ export class NexoDatabase {
     this.db
       .prepare(
         `UPDATE teams
-         SET name = ?, coordinator_mode = ?, coordinator_agent_id = ?, budget_policy_json = ?, updated_at = ?
+         SET name = ?, coordinator_mode = ?, coordinator_agent_id = ?, budget_policy_json = ?, memory_policy_json = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -215,6 +317,7 @@ export class NexoDatabase {
         nextCoordMode,
         nextCoordId,
         JSON.stringify(nextBudget),
+        JSON.stringify(nextMemoryPolicy),
         now,
         teamId
       );
@@ -877,96 +980,906 @@ export class NexoDatabase {
 
   // ==================== SHARED MEMORY ====================
 
-  listMemories(teamId: string): MemoryEntry[] {
+  private runInTransaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
+    }
+  }
+
+  private syncMemoryFts(entry: {
+    id: string;
+    teamId: string;
+    title: string;
+    content: string;
+    status: MemoryStatus;
+  }): void {
+    this.db.prepare("DELETE FROM memory_entries_fts WHERE memory_id = ?").run(entry.id);
+    if (entry.status === "active") {
+      this.db
+        .prepare("INSERT INTO memory_entries_fts (memory_id, team_id, title, content) VALUES (?, ?, ?, ?)")
+        .run(entry.id, entry.teamId, entry.title, entry.content);
+    }
+  }
+
+  getMemory(memoryId: string): MemoryEntry | null {
+    const row = this.db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(memoryId) as SqlRow | undefined;
+    return row ? mapMemory(row) : null;
+  }
+
+  listMemories(teamId: string, opts?: MemoryListOptions): MemoryEntry[] {
+    const clauses: string[] = ["team_id = ?"];
+    const params: Array<string | number> = [teamId];
+
+    if (opts?.status && opts.status !== "all") {
+      clauses.push("status = ?");
+      params.push(opts.status);
+    }
+    if (opts?.trustLevel && opts.trustLevel !== "all") {
+      clauses.push("trust_level = ?");
+      params.push(opts.trustLevel);
+    }
+    if (opts?.category && opts.category !== "all") {
+      clauses.push("category = ?");
+      params.push(opts.category);
+    }
+    const q = opts?.query?.trim();
+    if (q) {
+      clauses.push("(title LIKE ? OR content LIKE ?)");
+      const pat = `%${q}%`;
+      params.push(pat, pat);
+    }
+
     const rows = this.db
-      .prepare("SELECT * FROM memory_entries WHERE team_id = ? ORDER BY updated_at DESC LIMIT 100")
-      .all(teamId) as SqlRow[];
+      .prepare(
+        `SELECT * FROM memory_entries
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY pinned DESC, updated_at DESC
+         LIMIT 200`
+      )
+      .all(...params) as SqlRow[];
     return rows.map(mapMemory);
   }
 
+  getMemoryCounts(teamId: string): { unverifiedCount: number; pendingConflictCount: number } {
+    const unv = this.db
+      .prepare(
+        "SELECT COUNT(*) AS cnt FROM memory_entries WHERE team_id = ? AND status = 'active' AND trust_level = 'ai_unverified'"
+      )
+      .get(teamId) as SqlRow;
+    const pend = this.db
+      .prepare("SELECT COUNT(*) AS cnt FROM memory_revisions WHERE team_id = ? AND status = 'pending'")
+      .get(teamId) as SqlRow;
+    return {
+      unverifiedCount: Number(unv.cnt ?? 0),
+      pendingConflictCount: Number(pend.cnt ?? 0),
+    };
+  }
+
+  listPendingMemoryRevisions(teamId: string): MemoryRevision[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memory_revisions
+         WHERE team_id = ? AND status = 'pending'
+         ORDER BY created_at DESC
+         LIMIT 100`
+      )
+      .all(teamId) as SqlRow[];
+    return rows.map(mapMemoryRevision);
+  }
+
+  getMemoryRevision(revisionId: string): MemoryRevision | null {
+    const row = this.db.prepare("SELECT * FROM memory_revisions WHERE id = ?").get(revisionId) as SqlRow | undefined;
+    return row ? mapMemoryRevision(row) : null;
+  }
+
+  getMemoryHistory(memoryId: string): MemoryHistoryDetail | null {
+    const entry = this.getMemory(memoryId);
+    if (!entry) return null;
+
+    const revRows = this.db
+      .prepare(
+        `SELECT * FROM memory_revisions
+         WHERE memory_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 100`
+      )
+      .all(memoryId) as SqlRow[];
+
+    const recallRows = this.db
+      .prepare(
+        `SELECT * FROM memory_recall_logs
+         WHERE memory_id = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 30`
+      )
+      .all(memoryId) as SqlRow[];
+
+    const recentRecalls = recallRows.map(mapMemoryRecall);
+    const affectedAgentIds = Array.from(new Set(recentRecalls.map((r) => r.agentId)));
+
+    return {
+      entry,
+      revisions: revRows.map(mapMemoryRevision),
+      recentRecalls,
+      affectedAgentIds,
+    };
+  }
+
+  /**
+   * Direct write helper (backward-compatible). Creates or updates an active memory entry
+   * and records an applied revision snapshot. For agent MCP writes that respect human locks
+   * and team review policy, use proposeOrApplyMemory().
+   */
   writeMemory(input: {
     teamId: string;
     category: MemoryCategory;
     title: string;
     content: string;
     authorAgentId?: string | null;
+    reason?: string | null;
+    sourceRunId?: string | null;
+    sourceTaskId?: string | null;
+    sourceMessageId?: string | null;
   }): MemoryEntry {
     const now = Date.now();
-    const existing = this.db
-      .prepare("SELECT * FROM memory_entries WHERE team_id = ? AND title = ? LIMIT 1")
-      .get(input.teamId, input.title) as SqlRow | undefined;
+    const title = input.title.trim();
+    const content = input.content.trim();
+    if (!title) throw new Error("记忆标题不能为空");
+    if (!content) throw new Error("记忆内容不能为空");
 
-    if (existing) {
-      const id = String(existing.id);
-      const nextVersion = Number(existing.version) + 1;
+    return this.runInTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM memory_entries WHERE team_id = ? AND title = ? AND status != 'archived' LIMIT 1")
+        .get(input.teamId, title) as SqlRow | undefined;
+
+      if (existing) {
+        const id = String(existing.id);
+        const prevVersion = Number(existing.version ?? 1);
+        const nextVersion = prevVersion + 1;
+        const revId = crypto.randomUUID();
+        this.db
+          .prepare(
+            `INSERT INTO memory_revisions
+             (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+              category, title, content, change_summary, proposer_type, proposer_agent_id,
+              source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+             VALUES (?, ?, ?, ?, 'ai_update', 'applied', ?, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, NULL, NULL, ?)`
+          )
+          .run(
+            revId,
+            input.teamId,
+            id,
+            nextVersion,
+            prevVersion,
+            input.category,
+            title,
+            content,
+            input.reason ?? null,
+            input.authorAgentId ?? null,
+            input.sourceRunId ?? null,
+            input.sourceTaskId ?? null,
+            input.sourceMessageId ?? null,
+            now
+          );
+        this.db
+          .prepare(
+            `UPDATE memory_entries
+             SET category = ?, title = ?, content = ?, status = 'active', trust_level = 'ai_unverified',
+                 author_type = 'agent', author_agent_id = ?, active_revision_id = ?, version = ?, updated_at = ?
+             WHERE id = ?`
+          )
+          .run(input.category, title, content, input.authorAgentId ?? null, revId, nextVersion, now, id);
+        const updated = this.getMemory(id)!;
+        this.syncMemoryFts(updated);
+        return updated;
+      }
+
+      const id = crypto.randomUUID();
+      const revId = crypto.randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO memory_entries
+           (id, team_id, category, title, content, status, trust_level, pinned, locked,
+            author_type, author_agent_id, active_revision_id, version, last_verified_at,
+            hit_count, last_recalled_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'active', 'ai_unverified', 0, 0, 'agent', ?, ?, 1, NULL, 0, NULL, ?, ?)`
+        )
+        .run(id, input.teamId, input.category, title, content, input.authorAgentId ?? null, revId, now, now);
+
+      this.db
+        .prepare(
+          `INSERT INTO memory_revisions
+           (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+            category, title, content, change_summary, proposer_type, proposer_agent_id,
+            source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+           VALUES (?, ?, ?, 1, 'ai_create', 'applied', NULL, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, NULL, NULL, ?)`
+        )
+        .run(
+          revId,
+          input.teamId,
+          id,
+          input.category,
+          title,
+          content,
+          input.reason ?? null,
+          input.authorAgentId ?? null,
+          input.sourceRunId ?? null,
+          input.sourceTaskId ?? null,
+          input.sourceMessageId ?? null,
+          now
+        );
+
+      const created = this.getMemory(id)!;
+      this.syncMemoryFts(created);
+      return created;
+    });
+  }
+
+  /**
+   * Policy-aware agent memory write:
+   * - Default (auto_apply) + unlocked target => applies immediately (status='active', trustLevel='ai_unverified') and records an applied revision.
+   * - Locked target OR team reviewMode='review_required' => keeps current entry untouched and creates a pending revision for human diff review.
+   */
+  proposeOrApplyMemory(input: {
+    teamId: string;
+    memoryId?: string | null;
+    category: MemoryCategory;
+    title: string;
+    content: string;
+    authorAgentId?: string | null;
+    reason?: string | null;
+    proposalKind?: MemoryProposalKind;
+    sourceRunId?: string | null;
+    sourceTaskId?: string | null;
+    sourceMessageId?: string | null;
+  }): MemoryWriteResult {
+    const title = input.title.trim();
+    const content = input.content.trim();
+    if (!title) throw new Error("记忆标题不能为空");
+    if (!content) throw new Error("记忆内容不能为空");
+
+    const team = this.getTeam(input.teamId);
+    const reviewMode = team?.memoryPolicy.reviewMode ?? "auto_apply";
+    const now = Date.now();
+
+    return this.runInTransaction(() => {
+      let existing: MemoryEntry | null = null;
+      if (input.memoryId) {
+        const candidate = this.getMemory(input.memoryId);
+        if (candidate && candidate.teamId === input.teamId && candidate.status !== "archived") {
+          existing = candidate;
+        }
+      }
+      if (!existing) {
+        const byTitle = this.db
+          .prepare("SELECT * FROM memory_entries WHERE team_id = ? AND title = ? AND status != 'archived' LIMIT 1")
+          .get(input.teamId, title) as SqlRow | undefined;
+        if (byTitle) {
+          existing = mapMemory(byTitle);
+        }
+      }
+
+      const mustQueuePending = reviewMode === "review_required" || Boolean(existing?.locked);
+
+      if (mustQueuePending) {
+        // Supersede prior pending revision by the same agent targeting the same memory/title
+        if (existing) {
+          this.db
+            .prepare(
+              `UPDATE memory_revisions
+               SET status = 'superseded', reviewed_at = ?
+               WHERE team_id = ? AND status = 'pending' AND memory_id = ?
+                 AND COALESCE(proposer_agent_id, '') = COALESCE(?, '')`
+            )
+            .run(now, input.teamId, existing.id, input.authorAgentId ?? null);
+        } else {
+          this.db
+            .prepare(
+              `UPDATE memory_revisions
+               SET status = 'superseded', reviewed_at = ?
+               WHERE team_id = ? AND status = 'pending' AND memory_id IS NULL AND title = ?
+                 AND COALESCE(proposer_agent_id, '') = COALESCE(?, '')`
+            )
+            .run(now, input.teamId, title, input.authorAgentId ?? null);
+        }
+
+        const revId = crypto.randomUUID();
+        const kind: MemoryProposalKind = input.proposalKind ?? (existing ? "ai_update" : "ai_create");
+        this.db
+          .prepare(
+            `INSERT INTO memory_revisions
+             (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+              category, title, content, change_summary, proposer_type, proposer_agent_id,
+              source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+             VALUES (?, ?, ?, NULL, ?, 'pending', ?, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, NULL, NULL, ?)`
+          )
+          .run(
+            revId,
+            input.teamId,
+            existing?.id ?? null,
+            kind,
+            existing?.version ?? null,
+            input.category,
+            title,
+            content,
+            input.reason ?? null,
+            input.authorAgentId ?? null,
+            input.sourceRunId ?? null,
+            input.sourceTaskId ?? null,
+            input.sourceMessageId ?? null,
+            now
+          );
+        const revision = this.getMemoryRevision(revId)!;
+        return {
+          applied: false,
+          status: "pending_review",
+          entry: existing,
+          revision,
+        };
+      }
+
+      // Default auto-apply path (unlocked or new)
+      if (existing) {
+        const nextVersion = existing.version + 1;
+        const revId = crypto.randomUUID();
+        const kind: MemoryProposalKind = input.proposalKind ?? "ai_update";
+        this.db
+          .prepare(
+            `INSERT INTO memory_revisions
+             (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+              category, title, content, change_summary, proposer_type, proposer_agent_id,
+              source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+             VALUES (?, ?, ?, ?, ?, 'applied', ?, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, NULL, NULL, ?)`
+          )
+          .run(
+            revId,
+            input.teamId,
+            existing.id,
+            nextVersion,
+            kind,
+            existing.version,
+            input.category,
+            title,
+            content,
+            input.reason ?? null,
+            input.authorAgentId ?? null,
+            input.sourceRunId ?? null,
+            input.sourceTaskId ?? null,
+            input.sourceMessageId ?? null,
+            now
+          );
+        this.db
+          .prepare(
+            `UPDATE memory_entries
+             SET category = ?, title = ?, content = ?, status = 'active', trust_level = 'ai_unverified',
+                 author_type = 'agent', author_agent_id = ?, active_revision_id = ?, version = ?, updated_at = ?
+             WHERE id = ?`
+          )
+          .run(input.category, title, content, input.authorAgentId ?? null, revId, nextVersion, now, existing.id);
+        const updated = this.getMemory(existing.id)!;
+        this.syncMemoryFts(updated);
+        const revision = this.getMemoryRevision(revId)!;
+        return { applied: true, status: "applied", entry: updated, revision };
+      }
+
+      const id = crypto.randomUUID();
+      const revId = crypto.randomUUID();
+      const kind: MemoryProposalKind = input.proposalKind ?? "ai_create";
+      this.db
+        .prepare(
+          `INSERT INTO memory_entries
+           (id, team_id, category, title, content, status, trust_level, pinned, locked,
+            author_type, author_agent_id, active_revision_id, version, last_verified_at,
+            hit_count, last_recalled_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'active', 'ai_unverified', 0, 0, 'agent', ?, ?, 1, NULL, 0, NULL, ?, ?)`
+        )
+        .run(id, input.teamId, input.category, title, content, input.authorAgentId ?? null, revId, now, now);
+
+      this.db
+        .prepare(
+          `INSERT INTO memory_revisions
+           (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+            category, title, content, change_summary, proposer_type, proposer_agent_id,
+            source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+           VALUES (?, ?, ?, 1, ?, 'applied', NULL, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, NULL, NULL, ?)`
+        )
+        .run(
+          revId,
+          input.teamId,
+          id,
+          kind,
+          input.category,
+          title,
+          content,
+          input.reason ?? null,
+          input.authorAgentId ?? null,
+          input.sourceRunId ?? null,
+          input.sourceTaskId ?? null,
+          input.sourceMessageId ?? null,
+          now
+        );
+
+      const created = this.getMemory(id)!;
+      this.syncMemoryFts(created);
+      const revision = this.getMemoryRevision(revId)!;
+      return { applied: true, status: "applied", entry: created, revision };
+    });
+  }
+
+  createHumanMemory(teamId: string, input: CreateMemoryInput): MemoryEntry {
+    const title = input.title.trim();
+    const content = input.content.trim();
+    if (!title) throw new Error("记忆标题不能为空");
+    if (!content) throw new Error("记忆内容不能为空");
+
+    const team = this.getTeam(teamId);
+    const defaultLock = team?.memoryPolicy.lockHumanEdits ?? true;
+    const locked = input.locked !== undefined ? input.locked : defaultLock;
+    const pinned = Boolean(input.pinned);
+    const now = Date.now();
+
+    return this.runInTransaction(() => {
+      const id = crypto.randomUUID();
+      const revId = crypto.randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO memory_entries
+           (id, team_id, category, title, content, status, trust_level, pinned, locked,
+            author_type, author_agent_id, active_revision_id, version, last_verified_at,
+            hit_count, last_recalled_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'active', 'human_authored', ?, ?, 'human', NULL, ?, 1, ?, 0, NULL, ?, ?)`
+        )
+        .run(id, teamId, input.category, title, content, pinned ? 1 : 0, locked ? 1 : 0, revId, now, now, now);
+
+      this.db
+        .prepare(
+          `INSERT INTO memory_revisions
+           (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+            category, title, content, change_summary, proposer_type, proposer_agent_id,
+            source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+           VALUES (?, ?, ?, 1, 'human_create', 'applied', NULL, ?, ?, ?, ?, 'human', NULL, NULL, NULL, NULL, NULL, ?, ?)`
+        )
+        .run(revId, teamId, id, input.category, title, content, input.reason?.trim() || null, now, now);
+
+      const created = this.getMemory(id)!;
+      this.syncMemoryFts(created);
+      return created;
+    });
+  }
+
+  updateHumanMemory(memoryId: string, input: UpdateMemoryInput): MemoryEntry {
+    const current = this.getMemory(memoryId);
+    if (!current) throw new Error(`Memory not found: ${memoryId}`);
+
+    const nextCategory = input.category ?? current.category;
+    const nextTitle = input.title !== undefined ? input.title.trim() : current.title;
+    const nextContent = input.content !== undefined ? input.content.trim() : current.content;
+    if (!nextTitle) throw new Error("记忆标题不能为空");
+    if (!nextContent) throw new Error("记忆内容不能为空");
+
+    const team = this.getTeam(current.teamId);
+    const defaultLock = team?.memoryPolicy.lockHumanEdits ?? true;
+    const nextLocked = input.lockAfterEdit !== undefined ? input.lockAfterEdit : current.locked || defaultLock;
+    const nextTrust: MemoryTrustLevel =
+      current.trustLevel === "human_authored" ? "human_authored" : "human_verified";
+    const now = Date.now();
+
+    return this.runInTransaction(() => {
+      const nextVersion = current.version + 1;
+      const revId = crypto.randomUUID();
+      this.db
+        .prepare(
+          `INSERT INTO memory_revisions
+           (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+            category, title, content, change_summary, proposer_type, proposer_agent_id,
+            source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+           VALUES (?, ?, ?, ?, 'human_edit', 'applied', ?, ?, ?, ?, ?, 'human', NULL, NULL, NULL, NULL, NULL, ?, ?)`
+        )
+        .run(
+          revId,
+          current.teamId,
+          current.id,
+          nextVersion,
+          current.version,
+          nextCategory,
+          nextTitle,
+          nextContent,
+          input.reason?.trim() || null,
+          now,
+          now
+        );
+
       this.db
         .prepare(
           `UPDATE memory_entries
-           SET category = ?, content = ?, author_agent_id = ?, version = ?, updated_at = ?
+           SET category = ?, title = ?, content = ?, trust_level = ?, locked = ?,
+               active_revision_id = ?, version = ?, last_verified_at = ?, updated_at = ?
            WHERE id = ?`
         )
-        .run(input.category, input.content, input.authorAgentId ?? null, nextVersion, now, id);
-      this.db.prepare("DELETE FROM memory_entries_fts WHERE memory_id = ?").run(id);
-      this.db
-        .prepare("INSERT INTO memory_entries_fts (memory_id, team_id, title, content) VALUES (?, ?, ?, ?)")
-        .run(id, input.teamId, input.title, input.content);
-      const row = this.db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(id) as SqlRow;
-      return mapMemory(row);
-    }
+        .run(nextCategory, nextTitle, nextContent, nextTrust, nextLocked ? 1 : 0, revId, nextVersion, now, now, current.id);
 
-    const id = crypto.randomUUID();
-    this.db
-      .prepare(
-        `INSERT INTO memory_entries
-         (id, team_id, category, title, content, author_agent_id, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`
-      )
-      .run(id, input.teamId, input.category, input.title, input.content, input.authorAgentId ?? null, now, now);
-    this.db
-      .prepare("INSERT INTO memory_entries_fts (memory_id, team_id, title, content) VALUES (?, ?, ?, ?)")
-      .run(id, input.teamId, input.title, input.content);
-
-    const row = this.db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(id) as SqlRow;
-    return mapMemory(row);
+      const updated = this.getMemory(current.id)!;
+      this.syncMemoryFts(updated);
+      return updated;
+    });
   }
 
-  searchMemories(teamId: string, query: string, opts?: { category?: MemoryCategory; topK?: number }): MemoryEntry[] {
-    const topK = opts?.topK ?? 5;
-    const trimmed = query.trim();
-    if (!trimmed) {
-      return this.listMemories(teamId).slice(0, topK);
+  verifyMemory(memoryId: string, opts?: { lock?: boolean }): MemoryEntry {
+    const current = this.getMemory(memoryId);
+    if (!current) throw new Error(`Memory not found: ${memoryId}`);
+    const now = Date.now();
+    const nextTrust: MemoryTrustLevel =
+      current.trustLevel === "human_authored" ? "human_authored" : "human_verified";
+    const nextLocked = opts?.lock !== undefined ? opts.lock : current.locked;
+    this.db
+      .prepare(
+        `UPDATE memory_entries
+         SET trust_level = ?, locked = ?, last_verified_at = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(nextTrust, nextLocked ? 1 : 0, now, now, memoryId);
+    return this.getMemory(memoryId)!;
+  }
+
+  setMemoryStatus(memoryId: string, status: MemoryStatus): MemoryEntry {
+    const current = this.getMemory(memoryId);
+    if (!current) throw new Error(`Memory not found: ${memoryId}`);
+    const now = Date.now();
+    return this.runInTransaction(() => {
+      this.db
+        .prepare("UPDATE memory_entries SET status = ?, updated_at = ? WHERE id = ?")
+        .run(status, now, memoryId);
+      const updated = this.getMemory(memoryId)!;
+      this.syncMemoryFts(updated);
+      return updated;
+    });
+  }
+
+  setMemoryFlags(memoryId: string, flags: { pinned?: boolean; locked?: boolean }): MemoryEntry {
+    const current = this.getMemory(memoryId);
+    if (!current) throw new Error(`Memory not found: ${memoryId}`);
+    const nextPinned = flags.pinned !== undefined ? flags.pinned : current.pinned;
+    const nextLocked = flags.locked !== undefined ? flags.locked : current.locked;
+    this.db
+      .prepare("UPDATE memory_entries SET pinned = ?, locked = ?, updated_at = ? WHERE id = ?")
+      .run(nextPinned ? 1 : 0, nextLocked ? 1 : 0, Date.now(), memoryId);
+    return this.getMemory(memoryId)!;
+  }
+
+  rollbackMemory(memoryId: string, targetRevisionId: string, opts?: { reason?: string }): MemoryEntry {
+    const current = this.getMemory(memoryId);
+    if (!current) throw new Error(`Memory not found: ${memoryId}`);
+    const target = this.getMemoryRevision(targetRevisionId);
+    if (!target || target.memoryId !== memoryId) {
+      throw new Error(`Target revision not found for memory: ${targetRevisionId}`);
     }
 
-    // 1. Try FTS5 query first (sanitized)
+    const team = this.getTeam(current.teamId);
+    const defaultLock = team?.memoryPolicy.lockHumanEdits ?? true;
+    const now = Date.now();
+
+    return this.runInTransaction(() => {
+      const nextVersion = current.version + 1;
+      const revId = crypto.randomUUID();
+      const summary =
+        opts?.reason?.trim() ||
+        `回滚至 ${target.revisionNo ? `v${target.revisionNo}` : "历史版本"}`;
+      this.db
+        .prepare(
+          `INSERT INTO memory_revisions
+           (id, team_id, memory_id, revision_no, proposal_kind, status, base_version,
+            category, title, content, change_summary, proposer_type, proposer_agent_id,
+            source_run_id, source_task_id, source_message_id, review_note, reviewed_at, created_at)
+           VALUES (?, ?, ?, ?, 'rollback', 'applied', ?, ?, ?, ?, ?, 'human', NULL, NULL, NULL, NULL, NULL, ?, ?)`
+        )
+        .run(
+          revId,
+          current.teamId,
+          current.id,
+          nextVersion,
+          current.version,
+          target.category,
+          target.title,
+          target.content,
+          summary,
+          now,
+          now
+        );
+
+      this.db
+        .prepare(
+          `UPDATE memory_entries
+           SET category = ?, title = ?, content = ?, status = 'active', trust_level = 'human_verified',
+               locked = ?, active_revision_id = ?, version = ?, last_verified_at = ?, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          target.category,
+          target.title,
+          target.content,
+          current.locked || defaultLock ? 1 : 0,
+          revId,
+          nextVersion,
+          now,
+          now,
+          current.id
+        );
+
+      const updated = this.getMemory(current.id)!;
+      this.syncMemoryFts(updated);
+      return updated;
+    });
+  }
+
+  approveMemoryRevision(
+    revisionId: string,
+    edits?: ApproveMemoryRevisionEdits
+  ): { entry: MemoryEntry; revision: MemoryRevision } {
+    const rev = this.getMemoryRevision(revisionId);
+    if (!rev) throw new Error(`Memory revision not found: ${revisionId}`);
+    if (rev.status !== "pending") {
+      throw new Error(`Memory revision is already ${rev.status}`);
+    }
+
+    const finalCategory = edits?.category ?? rev.category;
+    const finalTitle = edits?.title !== undefined ? edits.title.trim() : rev.title;
+    const finalContent = edits?.content !== undefined ? edits.content.trim() : rev.content;
+    if (!finalTitle) throw new Error("记忆标题不能为空");
+    if (!finalContent) throw new Error("记忆内容不能为空");
+
+    const hasEdits =
+      finalCategory !== rev.category || finalTitle !== rev.title || finalContent !== rev.content;
+    const nextRevStatus: MemoryRevisionStatus = hasEdits ? "approved_with_edits" : "approved";
+    const now = Date.now();
+
+    return this.runInTransaction(() => {
+      const existing = rev.memoryId ? this.getMemory(rev.memoryId) : null;
+      let entry: MemoryEntry;
+
+      if (existing) {
+        const nextVersion = existing.version + 1;
+        const nextLocked = edits?.locked !== undefined ? edits.locked : hasEdits ? true : existing.locked;
+        const nextPinned = edits?.pinned !== undefined ? edits.pinned : existing.pinned;
+        this.db
+          .prepare(
+            `UPDATE memory_entries
+             SET category = ?, title = ?, content = ?, status = 'active', trust_level = 'human_verified',
+                 pinned = ?, locked = ?, active_revision_id = ?, version = ?, last_verified_at = ?, updated_at = ?
+             WHERE id = ?`
+          )
+          .run(
+            finalCategory,
+            finalTitle,
+            finalContent,
+            nextPinned ? 1 : 0,
+            nextLocked ? 1 : 0,
+            rev.id,
+            nextVersion,
+            now,
+            now,
+            existing.id
+          );
+        entry = this.getMemory(existing.id)!;
+      } else {
+        const id = crypto.randomUUID();
+        const nextLocked = edits?.locked !== undefined ? edits.locked : hasEdits;
+        const nextPinned = Boolean(edits?.pinned);
+        this.db
+          .prepare(
+            `INSERT INTO memory_entries
+             (id, team_id, category, title, content, status, trust_level, pinned, locked,
+              author_type, author_agent_id, active_revision_id, version, last_verified_at,
+              hit_count, last_recalled_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'active', 'human_verified', ?, ?, ?, ?, ?, 1, ?, 0, NULL, ?, ?)`
+          )
+          .run(
+            id,
+            rev.teamId,
+            finalCategory,
+            finalTitle,
+            finalContent,
+            nextPinned ? 1 : 0,
+            nextLocked ? 1 : 0,
+            rev.proposerType === "human" ? "human" : "agent",
+            rev.proposerAgentId,
+            rev.id,
+            now,
+            now,
+            now
+          );
+        entry = this.getMemory(id)!;
+      }
+
+      this.db
+        .prepare(
+          `UPDATE memory_revisions
+           SET memory_id = ?, revision_no = ?, status = ?, category = ?, title = ?, content = ?,
+               review_note = ?, reviewed_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          entry.id,
+          entry.version,
+          nextRevStatus,
+          finalCategory,
+          finalTitle,
+          finalContent,
+          edits?.reviewNote?.trim() || null,
+          now,
+          rev.id
+        );
+
+      this.syncMemoryFts(entry);
+      const updatedRev = this.getMemoryRevision(rev.id)!;
+      return { entry, revision: updatedRev };
+    });
+  }
+
+  rejectMemoryRevision(revisionId: string, reviewNote?: string): MemoryRevision {
+    const rev = this.getMemoryRevision(revisionId);
+    if (!rev) throw new Error(`Memory revision not found: ${revisionId}`);
+    if (rev.status !== "pending") {
+      throw new Error(`Memory revision is already ${rev.status}`);
+    }
+    const now = Date.now();
+    this.db
+      .prepare("UPDATE memory_revisions SET status = 'rejected', review_note = ?, reviewed_at = ? WHERE id = ?")
+      .run(reviewNote?.trim() || null, now, revisionId);
+    return this.getMemoryRevision(revisionId)!;
+  }
+
+  recordMemoryRecalls(input: {
+    teamId: string;
+    agentId: string;
+    runId: string;
+    channel: "context_builder" | "mcp_read";
+    entries: MemoryEntry[];
+  }): void {
+    if (input.entries.length === 0) return;
+    const now = Date.now();
+    this.runInTransaction(() => {
+      const insertStmt = this.db.prepare(
+        `INSERT INTO memory_recall_logs
+         (team_id, memory_id, memory_version, agent_id, run_id, channel, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      );
+      const bumpStmt = this.db.prepare(
+        "UPDATE memory_entries SET hit_count = hit_count + 1, last_recalled_at = ? WHERE id = ?"
+      );
+      for (const entry of input.entries) {
+        insertStmt.run(input.teamId, entry.id, entry.version, input.agentId, input.runId, input.channel, now);
+        bumpStmt.run(now, entry.id);
+      }
+    });
+  }
+
+  /**
+   * Find memories previously recalled by this agent that have since been corrected or disabled by a human.
+   */
+  listMemoryCorrectionsForAgent(
+    teamId: string,
+    agentId: string
+  ): Array<{
+    entry: MemoryEntry;
+    recalledVersion: number;
+    latestChangeSummary: string | null;
+  }> {
+    // Last completed run timestamp for this agent to avoid repeating disabled-memory notices forever
+    const lastRunRow = this.db
+      .prepare(
+        `SELECT MAX(COALESCE(finished_at, started_at)) AS ts
+         FROM execution_runs
+         WHERE team_id = ? AND agent_id = ? AND status IN ('completed', 'failed', 'cancelled', 'timeout')`
+      )
+      .get(teamId, agentId) as SqlRow | undefined;
+    const lastRunTs = lastRunRow?.ts ? Number(lastRunRow.ts) : 0;
+
+    const rows = this.db
+      .prepare(
+        `SELECT m.*, latest.recalled_version, latest.recalled_at,
+                (SELECT r.change_summary FROM memory_revisions r WHERE r.id = m.active_revision_id) AS latest_change_summary
+         FROM memory_entries m
+         JOIN (
+           SELECT memory_id,
+                  MAX(memory_version) AS recalled_version,
+                  MAX(created_at) AS recalled_at
+           FROM memory_recall_logs
+           WHERE team_id = ? AND agent_id = ?
+           GROUP BY memory_id
+         ) latest ON latest.memory_id = m.id
+         WHERE m.team_id = ?
+           AND (
+             (m.status = 'active' AND m.version > latest.recalled_version AND m.trust_level IN ('human_authored', 'human_verified'))
+             OR (m.status != 'active' AND m.updated_at > latest.recalled_at AND m.updated_at > ?)
+           )
+         ORDER BY m.updated_at DESC
+         LIMIT 5`
+      )
+      .all(teamId, agentId, teamId, lastRunTs) as SqlRow[];
+
+    return rows.map((r) => ({
+      entry: mapMemory(r),
+      recalledVersion: Number(r.recalled_version ?? 1),
+      latestChangeSummary: r.latest_change_summary ? String(r.latest_change_summary) : null,
+    }));
+  }
+
+  searchMemories(
+    teamId: string,
+    query: string,
+    opts?: { category?: MemoryCategory; topK?: number; includePinnedFirst?: boolean }
+  ): MemoryEntry[] {
+    const topK = opts?.topK ?? 5;
+    const collected = new Map<string, MemoryEntry>();
+
+    // Optional: include up to 2 pinned active memories first so critical rules are never crowded out
+    if (opts?.includePinnedFirst) {
+      const pinnedLimit = Math.min(2, topK);
+      const pinnedRows = this.db
+        .prepare(
+          `SELECT * FROM memory_entries
+           WHERE team_id = ? AND status = 'active' AND pinned = 1
+           ${opts.category ? "AND category = ?" : ""}
+           ORDER BY updated_at DESC
+           LIMIT ?`
+        )
+        .all(...(opts.category ? [teamId, opts.category, pinnedLimit] : [teamId, pinnedLimit])) as SqlRow[];
+      for (const r of pinnedRows) {
+        const item = mapMemory(r);
+        collected.set(item.id, item);
+      }
+    }
+
+    const trimmed = query.trim();
+    if (!trimmed) {
+      const active = this.listMemories(teamId, { status: "active", category: opts?.category ?? "all" });
+      for (const item of active) {
+        if (collected.size >= topK) break;
+        collected.set(item.id, item);
+      }
+      return Array.from(collected.values()).slice(0, topK);
+    }
+
+    // 1. Try FTS5 query first (sanitized, strictly active)
     const tokens = trimmed
       .replace(/[^\p{L}\p{N}\s]/gu, " ")
       .split(/\s+/)
       .filter(Boolean);
 
-    const collected = new Map<string, MemoryEntry>();
-    if (tokens.length > 0) {
+    if (tokens.length > 0 && collected.size < topK) {
       const ftsQuery = tokens.map((t) => `"${t}"`).join(" OR ");
       try {
         const ftsRows = this.db
           .prepare(
             `SELECT m.* FROM memory_entries m
              JOIN memory_entries_fts f ON f.memory_id = m.id
-             WHERE m.team_id = ? AND memory_entries_fts MATCH ?
+             WHERE m.team_id = ? AND m.status = 'active' AND memory_entries_fts MATCH ?
              ${opts?.category ? "AND m.category = ?" : ""}
-             ORDER BY bm25(memory_entries_fts) ASC
+             ORDER BY m.pinned DESC, bm25(memory_entries_fts) ASC
              LIMIT ?`
           )
           .all(...(opts?.category ? [teamId, ftsQuery, opts.category, topK] : [teamId, ftsQuery, topK])) as SqlRow[];
         for (const r of ftsRows) {
           const item = mapMemory(r);
           collected.set(item.id, item);
+          if (collected.size >= topK) break;
         }
       } catch {
         // Fallback to LIKE below
       }
     }
 
-    // 2. Fallback substring match (especially reliable for CJK queries)
+    // 2. Fallback substring match (especially reliable for CJK queries, strictly active)
     if (collected.size < topK) {
       const terms = tokens.length > 0 ? tokens.slice(0, 4) : [trimmed];
       for (const term of terms) {
@@ -974,9 +1887,9 @@ export class NexoDatabase {
         const likeRows = this.db
           .prepare(
             `SELECT * FROM memory_entries
-             WHERE team_id = ? AND (title LIKE ? OR content LIKE ?)
+             WHERE team_id = ? AND status = 'active' AND (title LIKE ? OR content LIKE ?)
              ${opts?.category ? "AND category = ?" : ""}
-             ORDER BY updated_at DESC LIMIT ?`
+             ORDER BY pinned DESC, updated_at DESC LIMIT ?`
           )
           .all(
             ...(opts?.category ? [teamId, pattern, pattern, opts.category, topK] : [teamId, pattern, pattern, topK])
@@ -993,9 +1906,14 @@ export class NexoDatabase {
     return Array.from(collected.values()).slice(0, topK);
   }
 
-  deleteMemory(memoryId: string): void {
-    this.db.prepare("DELETE FROM memory_entries_fts WHERE memory_id = ?").run(memoryId);
-    this.db.prepare("DELETE FROM memory_entries WHERE id = ?").run(memoryId);
+  deleteMemory(memoryId: string): MemoryEntry | null {
+    const existing = this.getMemory(memoryId);
+    if (!existing) return null;
+    this.runInTransaction(() => {
+      this.db.prepare("DELETE FROM memory_entries_fts WHERE memory_id = ?").run(memoryId);
+      this.db.prepare("DELETE FROM memory_entries WHERE id = ?").run(memoryId);
+    });
+    return existing;
   }
 
   // ==================== APPROVALS ====================
@@ -1197,6 +2115,10 @@ function mapTeam(r: SqlRow): Team {
     coordinatorMode: String(r.coordinator_mode) as CoordinatorMode,
     coordinatorAgentId: r.coordinator_agent_id ? String(r.coordinator_agent_id) : null,
     budgetPolicy: safeJson<TeamBudgetPolicy>(r.budget_policy_json, DEFAULT_BUDGET_POLICY),
+    memoryPolicy: {
+      ...DEFAULT_MEMORY_POLICY,
+      ...safeJson<Partial<TeamMemoryPolicy>>(r.memory_policy_json, {}),
+    },
     archivedAt: r.archived_at !== null ? Number(r.archived_at) : null,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
@@ -1336,10 +2258,58 @@ function mapMemory(r: SqlRow): MemoryEntry {
     category: String(r.category) as MemoryCategory,
     title: String(r.title),
     content: String(r.content),
+    status: (r.status ? String(r.status) : "active") as MemoryStatus,
+    trustLevel: (r.trust_level ? String(r.trust_level) : "ai_unverified") as MemoryTrustLevel,
+    pinned: Boolean(r.pinned),
+    locked: Boolean(r.locked),
+    authorType: r.author_type === "human" ? "human" : "agent",
     authorAgentId: r.author_agent_id ? String(r.author_agent_id) : null,
+    activeRevisionId: r.active_revision_id ? String(r.active_revision_id) : null,
     version: Number(r.version ?? 1),
+    lastVerifiedAt: r.last_verified_at !== null && r.last_verified_at !== undefined ? Number(r.last_verified_at) : null,
+    hitCount: Number(r.hit_count ?? 0),
+    lastRecalledAt: r.last_recalled_at !== null && r.last_recalled_at !== undefined ? Number(r.last_recalled_at) : null,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
+  };
+}
+
+function mapMemoryRevision(r: SqlRow): MemoryRevision {
+  return {
+    id: String(r.id),
+    teamId: String(r.team_id),
+    memoryId: r.memory_id ? String(r.memory_id) : null,
+    revisionNo: r.revision_no !== null && r.revision_no !== undefined ? Number(r.revision_no) : null,
+    proposalKind: String(r.proposal_kind) as MemoryProposalKind,
+    status: String(r.status) as MemoryRevisionStatus,
+    baseVersion: r.base_version !== null && r.base_version !== undefined ? Number(r.base_version) : null,
+    category: String(r.category) as MemoryCategory,
+    title: String(r.title),
+    content: String(r.content),
+    changeSummary: r.change_summary ? String(r.change_summary) : null,
+    proposerType: (r.proposer_type === "human" ? "human" : r.proposer_type === "system" ? "system" : "agent") as
+      | "human"
+      | "agent"
+      | "system",
+    proposerAgentId: r.proposer_agent_id ? String(r.proposer_agent_id) : null,
+    sourceRunId: r.source_run_id ? String(r.source_run_id) : null,
+    sourceTaskId: r.source_task_id ? String(r.source_task_id) : null,
+    sourceMessageId: r.source_message_id ? String(r.source_message_id) : null,
+    reviewNote: r.review_note ? String(r.review_note) : null,
+    reviewedAt: r.reviewed_at !== null && r.reviewed_at !== undefined ? Number(r.reviewed_at) : null,
+    createdAt: Number(r.created_at),
+  };
+}
+
+function mapMemoryRecall(r: SqlRow): MemoryRecallSummary {
+  return {
+    id: Number(r.id),
+    memoryId: String(r.memory_id),
+    memoryVersion: Number(r.memory_version ?? 1),
+    agentId: String(r.agent_id),
+    runId: String(r.run_id),
+    channel: r.channel === "mcp_read" ? "mcp_read" : "context_builder",
+    createdAt: Number(r.created_at),
   };
 }
 

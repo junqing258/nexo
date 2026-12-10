@@ -49,6 +49,7 @@ export function App() {
     detachedTeamIds,
     metrics,
     pendingApprovals,
+    pendingMemoryRevisions,
     settingsStatus,
     inspectorOpen,
     init,
@@ -56,6 +57,7 @@ export function App() {
     openTeamWindow,
     setInspectorOpen,
     setInspectorTab,
+    openMemoryInspector,
     applyStreamEvent,
   } = useNexoStore();
 
@@ -166,6 +168,17 @@ export function App() {
           onClick={() => setInspectorTab("approvals")}
         >
           待审批 ({pendingApprovals.length})
+        </Button>
+      )}
+
+      {pendingMemoryRevisions.length > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 border-amber-500/40 bg-amber-500/10 px-2.5 text-xs text-amber-700 dark:text-amber-300"
+          onClick={() => openMemoryInspector({ subTab: "conflicts" })}
+        >
+          待确认记忆 ({pendingMemoryRevisions.length})
         </Button>
       )}
 

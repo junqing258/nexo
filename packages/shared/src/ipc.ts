@@ -7,7 +7,12 @@ import type {
   CcSwitchStatus,
   CoordinatorMode,
   ExecutionRun,
+  MemoryCategory,
   MemoryEntry,
+  MemoryHistoryDetail,
+  MemoryRevision,
+  MemoryStatus,
+  MemoryTrustLevel,
   Message,
   MessageAttachment,
   NotificationChannel,
@@ -21,6 +26,7 @@ import type {
   Task,
   Team,
   TeamBudgetPolicy,
+  TeamMemoryPolicy,
   TeamMetricsSummary,
   VoiceConfig,
   VoiceModelDownloadProgress,
@@ -44,6 +50,7 @@ export interface UpdateTeamInput {
   coordinatorMode?: CoordinatorMode;
   coordinatorAgentId?: string | null;
   budgetPolicy?: Partial<TeamBudgetPolicy>;
+  memoryPolicy?: Partial<TeamMemoryPolicy>;
 }
 
 export interface CreateAgentInput {
@@ -93,6 +100,40 @@ export interface UpsertSkillInput {
   body: string;
 }
 
+export interface CreateMemoryInput {
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  pinned?: boolean;
+  locked?: boolean;
+  reason?: string;
+}
+
+export interface UpdateMemoryInput {
+  category?: MemoryCategory;
+  title?: string;
+  content?: string;
+  reason?: string;
+  lockAfterEdit?: boolean;
+  resetAffectedAgentIds?: string[];
+}
+
+export interface MemoryListOptions {
+  status?: MemoryStatus | "all";
+  trustLevel?: MemoryTrustLevel | "all";
+  category?: MemoryCategory | "all";
+  query?: string;
+}
+
+export interface ApproveMemoryRevisionEdits {
+  category?: MemoryCategory;
+  title?: string;
+  content?: string;
+  pinned?: boolean;
+  locked?: boolean;
+  reviewNote?: string;
+}
+
 export interface TeamSnapshot {
   team: Team;
   agents: Agent[];
@@ -100,6 +141,7 @@ export interface TeamSnapshot {
   tasks: Task[];
   pendingApprovals: ApprovalRequest[];
   memories: MemoryEntry[];
+  pendingMemoryRevisions: MemoryRevision[];
 }
 
 export type EngineStreamEvent =
@@ -156,6 +198,22 @@ export type EngineStreamEvent =
   | {
       type: "window.detached.changed";
       detachedTeamIds: string[];
+    }
+  | {
+      type: "memory.changed";
+      teamId: string;
+      unverifiedCount: number;
+      pendingConflictCount: number;
+      action:
+        | "entry_created"
+        | "entry_updated"
+        | "entry_verified"
+        | "entry_status_changed"
+        | "entry_deleted"
+        | "conflict_created"
+        | "conflict_resolved";
+      memoryId?: string;
+      revisionId?: string;
     }
   | {
       type: "voice.download.progress";
@@ -230,7 +288,28 @@ export interface NexoDesktopApi {
     decide(approvalId: string, approved: boolean, note?: string): Promise<ApprovalRequest>;
   };
   memory: {
-    list(teamId: string): Promise<MemoryEntry[]>;
+    list(teamId: string, opts?: MemoryListOptions): Promise<MemoryEntry[]>;
+    listPendingRevisions(teamId: string): Promise<MemoryRevision[]>;
+    getHistory(memoryId: string): Promise<MemoryHistoryDetail | null>;
+    create(teamId: string, input: CreateMemoryInput): Promise<MemoryEntry>;
+    update(memoryId: string, input: UpdateMemoryInput): Promise<MemoryEntry>;
+    verify(memoryId: string, opts?: { lock?: boolean }): Promise<MemoryEntry>;
+    setStatus(
+      memoryId: string,
+      status: MemoryStatus,
+      opts?: { reason?: string; resetAffectedAgentIds?: string[] }
+    ): Promise<MemoryEntry>;
+    setFlags(memoryId: string, flags: { pinned?: boolean; locked?: boolean }): Promise<MemoryEntry>;
+    rollback(
+      memoryId: string,
+      targetRevisionId: string,
+      opts?: { reason?: string; resetAffectedAgentIds?: string[] }
+    ): Promise<MemoryEntry>;
+    approveRevision(
+      revisionId: string,
+      edits?: ApproveMemoryRevisionEdits
+    ): Promise<{ entry: MemoryEntry; revision: MemoryRevision }>;
+    rejectRevision(revisionId: string, reviewNote?: string): Promise<MemoryRevision>;
     delete(memoryId: string): Promise<void>;
   };
   metrics: {

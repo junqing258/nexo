@@ -283,7 +283,7 @@ Engine 进程启动时在 `127.0.0.1` 绑定一个随机空闲端口启动内建
 | `update_task_status` | `{ taskId, status, summary, branch?, commitSha? }` | 更新任务状态；若完成且发起方正在阻塞等待该任务，自动入队唤醒发起方 |
 | `escalate_to_coordinator` | `{ reason, summary, options?: string[] }` | 唤醒 Chief/Lead 仲裁总结；无协调者时直接弹出决策卡片与 OS 通知 |
 | `read_shared_memory` | `{ query, category?, topK?: number }` | 执行 `sqlite-vec` 向量 + `FTS5` 混合检索返回 Top-K |
-| `write_shared_memory` | `{ category, title, content }` | 写入/更新 `memory_entries` 并异步补齐 Embedding 向量 |
+| `write_shared_memory` | `{ category, title, content, memoryId?, reason? }` | 默认立即生效并记录版本快照与检索索引；若目标已由人类锁定（或团队开启严格审核模式），则提交待确认修订建议 |
 
 ---
 
@@ -292,13 +292,13 @@ Engine 进程启动时在 `127.0.0.1` 绑定一个随机空闲端口启动内建
 ### 5.1 增量上下文组装器（`ContextBuilder`）
 1. **增量群聊消息**：拉取 `messages` 中 `team_id = ? AND seq > agent.last_read_seq` 的消息（估算超 `8,000` Token 时保留最近 20 条全文、其余折叠为摘要）。
 2. **结构化任务载荷**：注入本次指派 `Task` 的目标、验收标准、上游分支与 `commitSha`。
-3. **混合共享记忆召回**：
+3. **混合共享记忆召回**（各检索路径均只返回当前团队的生效版本，版本及审核规则见[共享记忆管理规划](./agent-memory-management.md)）：
    - 若用户配置了 Embedding 模型（如 OpenAI `text-embedding-3-small`），使用 `sqlite-vec` 语义检索 + `FTS5` 关键词检索做 Reciprocal Rank Fusion（RRF）召回 Top-5；
    - **离线/无 Embedding Key 降级**：自动无缝退化为 SQLite `FTS5` BM25 全文检索 + 最近高频架构记忆，确保零额外配置也能稳定跨引擎共享记忆。
 4. **推进游标**：提交唤醒后更新 `agents.last_read_seq`。
 
 ### 5.2 原生 Session 压缩与轮换
-- 监控 `usage_report.inputTokens`，超过阈值（默认 `120,000`）或人类手动点击「重置会话」时，将关键认知提炼写入 `memory_entries` 并清空 `agents.session_id`，下次唤醒以干净 Session 无缝衔接。
+- 监控 `usage_report.inputTokens`，超过阈值（默认 `120,000`）或人类手动点击「重置会话」时，将关键认知提炼写入共享记忆（标记 `ai_unverified` 便于人工复核纠偏，不覆盖已锁定条目）并清空 `agents.session_id`，下次唤醒以干净 Session 无缝衔接。
 
 ---
 

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS teams (
                        CHECK (coordinator_mode IN ('role_lead', 'dedicated_chief', 'manual_only')),
   coordinator_agent_id TEXT NULL,
   budget_policy_json   TEXT NOT NULL DEFAULT '{"dailyUsdLimit":20,"maxHops":10,"maxPingPong":3}',
+  memory_policy_json   TEXT NOT NULL DEFAULT '{"reviewMode":"auto_apply","lockHumanEdits":true,"injectCorrectionNotice":true}',
   archived_at          INTEGER NULL,
   created_at           INTEGER NOT NULL,
   updated_at           INTEGER NOT NULL
@@ -130,10 +131,52 @@ CREATE TABLE IF NOT EXISTS memory_entries (
   category             TEXT NOT NULL CHECK (category IN ('architecture_decision', 'api_contract', 'bug_postmortem', 'coding_standard', 'general')),
   title                TEXT NOT NULL,
   content              TEXT NOT NULL,
+  status               TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled', 'archived')),
+  trust_level          TEXT NOT NULL DEFAULT 'ai_unverified' CHECK (trust_level IN ('human_authored', 'human_verified', 'ai_unverified')),
+  pinned               INTEGER NOT NULL DEFAULT 0,
+  locked               INTEGER NOT NULL DEFAULT 0,
+  author_type          TEXT NOT NULL DEFAULT 'agent' CHECK (author_type IN ('human', 'agent')),
   author_agent_id      TEXT NULL REFERENCES agents(id) ON DELETE SET NULL,
+  active_revision_id   TEXT NULL,
   version              INTEGER NOT NULL DEFAULT 1,
+  last_verified_at     INTEGER NULL,
+  hit_count            INTEGER NOT NULL DEFAULT 0,
+  last_recalled_at     INTEGER NULL,
   created_at           INTEGER NOT NULL,
   updated_at           INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_revisions (
+  id                   TEXT PRIMARY KEY,
+  team_id              TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  memory_id            TEXT NULL REFERENCES memory_entries(id) ON DELETE CASCADE,
+  revision_no          INTEGER NULL,
+  proposal_kind        TEXT NOT NULL CHECK (proposal_kind IN ('ai_create', 'ai_update', 'session_compaction', 'human_create', 'human_edit', 'rollback')),
+  status               TEXT NOT NULL DEFAULT 'applied' CHECK (status IN ('applied', 'pending', 'approved', 'approved_with_edits', 'rejected', 'superseded')),
+  base_version         INTEGER NULL,
+  category             TEXT NOT NULL CHECK (category IN ('architecture_decision', 'api_contract', 'bug_postmortem', 'coding_standard', 'general')),
+  title                TEXT NOT NULL,
+  content              TEXT NOT NULL,
+  change_summary       TEXT NULL,
+  proposer_type        TEXT NOT NULL CHECK (proposer_type IN ('human', 'agent', 'system')),
+  proposer_agent_id    TEXT NULL REFERENCES agents(id) ON DELETE SET NULL,
+  source_run_id        TEXT NULL REFERENCES execution_runs(id) ON DELETE SET NULL,
+  source_task_id       TEXT NULL REFERENCES tasks(id) ON DELETE SET NULL,
+  source_message_id    TEXT NULL REFERENCES messages(id) ON DELETE SET NULL,
+  review_note          TEXT NULL,
+  reviewed_at          INTEGER NULL,
+  created_at           INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_recall_logs (
+  id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+  team_id              TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  memory_id            TEXT NOT NULL REFERENCES memory_entries(id) ON DELETE CASCADE,
+  memory_version       INTEGER NOT NULL,
+  agent_id             TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  run_id               TEXT NOT NULL REFERENCES execution_runs(id) ON DELETE CASCADE,
+  channel              TEXT NOT NULL CHECK (channel IN ('context_builder', 'mcp_read')),
+  created_at           INTEGER NOT NULL
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_entries_fts USING fts5(

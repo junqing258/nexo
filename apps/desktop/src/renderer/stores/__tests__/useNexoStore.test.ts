@@ -262,6 +262,7 @@ describe("useNexoStore stream event reducer", () => {
       coordinatorMode: "role_lead" as const,
       coordinatorAgentId: null as string | null,
       budgetPolicy: { dailyUsdLimit: 20, maxHops: 10, maxPingPong: 3 },
+      memoryPolicy: { reviewMode: "auto_apply" as const, lockHumanEdits: true, injectCorrectionNotice: true },
       archivedAt: null,
       createdAt: 1,
       updatedAt: 1,
@@ -340,6 +341,7 @@ describe("useNexoStore stream event reducer", () => {
       coordinatorMode: "role_lead" as const,
       coordinatorAgentId: null as string | null,
       budgetPolicy: { dailyUsdLimit: 20, maxHops: 10, maxPingPong: 3 },
+      memoryPolicy: { reviewMode: "auto_apply" as const, lockHumanEdits: true, injectCorrectionNotice: true },
       archivedAt: null,
       createdAt: 1,
       updatedAt: 1,
@@ -414,5 +416,83 @@ describe("useNexoStore stream event reducer", () => {
 
     expect(useNexoStore.getState().voiceStatus?.download.status).toBe("downloading");
     expect(useNexoStore.getState().voiceStatus?.download.percent).toBe(42);
+  });
+
+  it("refreshes memories and pending conflicts on memory.changed stream events", async () => {
+    const mockEntry = {
+      id: "mem-1",
+      teamId: "team-1",
+      category: "architecture_decision" as const,
+      title: "RLS 隔离方案",
+      content: "使用 org_id",
+      status: "active" as const,
+      trustLevel: "human_verified" as const,
+      pinned: true,
+      locked: true,
+      authorType: "human" as const,
+      authorAgentId: null,
+      activeRevisionId: "rev-1",
+      version: 2,
+      lastVerifiedAt: 100,
+      hitCount: 1,
+      lastRecalledAt: 100,
+      createdAt: 1,
+      updatedAt: 100,
+    };
+    const mockConflict = {
+      id: "rev-2",
+      teamId: "team-1",
+      memoryId: "mem-1",
+      revisionNo: null,
+      proposalKind: "ai_update" as const,
+      status: "pending" as const,
+      baseVersion: 2,
+      category: "architecture_decision" as const,
+      title: "RLS 隔离方案",
+      content: "改回 tenant_id",
+      changeSummary: "误改",
+      proposerType: "agent" as const,
+      proposerAgentId: "agent-dev",
+      sourceRunId: null,
+      sourceTaskId: null,
+      sourceMessageId: null,
+      reviewNote: null,
+      reviewedAt: null,
+      createdAt: 200,
+    };
+
+    const listMock = vi.fn(async () => [mockEntry]);
+    const listPendingMock = vi.fn(async () => [mockConflict]);
+    (globalThis as unknown as { window: unknown }).window = {
+      nexo: {
+        memory: {
+          list: listMock,
+          listPendingRevisions: listPendingMock,
+        },
+      },
+    };
+
+    useNexoStore.setState({
+      activeTeamId: "team-1",
+      memories: [],
+      pendingMemoryRevisions: [],
+    });
+
+    useNexoStore.getState().applyStreamEvent({
+      type: "memory.changed",
+      teamId: "team-1",
+      unverifiedCount: 0,
+      pendingConflictCount: 1,
+      action: "conflict_created",
+      memoryId: "mem-1",
+      revisionId: "rev-2",
+    });
+
+    await vi.waitFor(() => {
+      expect(useNexoStore.getState().memories).toHaveLength(1);
+      expect(useNexoStore.getState().pendingMemoryRevisions).toHaveLength(1);
+    });
+    expect(listMock).toHaveBeenCalledWith("team-1");
+    expect(listPendingMock).toHaveBeenCalledWith("team-1");
   });
 });

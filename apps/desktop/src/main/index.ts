@@ -17,12 +17,17 @@ import {
   systemPreferences,
 } from "electron";
 import type {
+  ApproveMemoryRevisionEdits,
   CreateAgentInput,
+  CreateMemoryInput,
   CreateTeamInput,
   EngineStreamEvent,
+  MemoryListOptions,
+  MemoryStatus,
   MessageAttachment,
   NexoNotificationEvent,
   UpdateAgentInput,
+  UpdateMemoryInput,
   UpdateTeamInput,
   UpsertNotificationChannelInput,
   UpsertSkillInput,
@@ -331,8 +336,42 @@ function registerIpcHandlers(): void {
     agentManager.decideApproval(approvalId, approved, note)
   );
 
-  ipcMain.handle("nexo:memory:list", (_e, teamId: string) => db.listMemories(teamId));
-  ipcMain.handle("nexo:memory:delete", (_e, memoryId: string) => db.deleteMemory(memoryId));
+  ipcMain.handle("nexo:memory:list", (_e, teamId: string, opts?: MemoryListOptions) =>
+    agentManager.listMemories(teamId, opts)
+  );
+  ipcMain.handle("nexo:memory:listPendingRevisions", (_e, teamId: string) =>
+    agentManager.listPendingMemoryRevisions(teamId)
+  );
+  ipcMain.handle("nexo:memory:getHistory", (_e, memoryId: string) => agentManager.getMemoryHistory(memoryId));
+  ipcMain.handle("nexo:memory:create", (_e, teamId: string, input: CreateMemoryInput) =>
+    agentManager.createHumanMemory(teamId, input)
+  );
+  ipcMain.handle("nexo:memory:update", (_e, memoryId: string, input: UpdateMemoryInput) =>
+    agentManager.updateHumanMemory(memoryId, input)
+  );
+  ipcMain.handle("nexo:memory:verify", (_e, memoryId: string, opts?: { lock?: boolean }) =>
+    agentManager.verifyMemory(memoryId, opts)
+  );
+  ipcMain.handle(
+    "nexo:memory:setStatus",
+    (_e, memoryId: string, status: MemoryStatus, opts?: { reason?: string; resetAffectedAgentIds?: string[] }) =>
+      agentManager.setMemoryStatus(memoryId, status, opts)
+  );
+  ipcMain.handle("nexo:memory:setFlags", (_e, memoryId: string, flags: { pinned?: boolean; locked?: boolean }) =>
+    agentManager.setMemoryFlags(memoryId, flags)
+  );
+  ipcMain.handle(
+    "nexo:memory:rollback",
+    (_e, memoryId: string, targetRevisionId: string, opts?: { reason?: string; resetAffectedAgentIds?: string[] }) =>
+      agentManager.rollbackMemory(memoryId, targetRevisionId, opts)
+  );
+  ipcMain.handle("nexo:memory:approveRevision", (_e, revisionId: string, edits?: ApproveMemoryRevisionEdits) =>
+    agentManager.approveMemoryRevision(revisionId, edits)
+  );
+  ipcMain.handle("nexo:memory:rejectRevision", (_e, revisionId: string, reviewNote?: string) =>
+    agentManager.rejectMemoryRevision(revisionId, reviewNote)
+  );
+  ipcMain.handle("nexo:memory:delete", (_e, memoryId: string) => agentManager.deleteMemory(memoryId));
   ipcMain.handle("nexo:metrics:getSummary", (_e, teamId: string) => db.getTeamMetricsSummary(teamId));
 
   ipcMain.handle(

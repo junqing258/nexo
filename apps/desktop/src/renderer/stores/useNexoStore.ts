@@ -2,11 +2,15 @@ import { create } from "zustand";
 import type {
   Agent,
   ApprovalRequest,
+  ApproveMemoryRevisionEdits,
   CcSwitchStatus,
   CreateAgentInput,
+  CreateMemoryInput,
   EngineStreamEvent,
   ExecutionRun,
   MemoryEntry,
+  MemoryRevision,
+  MemoryStatus,
   Message,
   MessageAttachment,
   MessageToolStep,
@@ -18,6 +22,7 @@ import type {
   Team,
   TeamMetricsSummary,
   UpdateAgentInput,
+  UpdateMemoryInput,
   UpdateTeamInput,
   VoiceConfig,
   VoiceStatus,
@@ -49,6 +54,9 @@ interface NexoStore {
   tasks: Task[];
   pendingApprovals: ApprovalRequest[];
   memories: MemoryEntry[];
+  pendingMemoryRevisions: MemoryRevision[];
+  focusedMemoryId: string | null;
+  memorySubTab: "active" | "conflicts" | "disabled";
   metrics: TeamMetricsSummary | null;
   executionRuns: ExecutionRun[];
   streamingByAgent: Record<string, StreamingDraft>;
@@ -88,6 +96,30 @@ interface NexoStore {
     opts?: { interruptAgentId?: string; attachments?: MessageAttachment[] }
   ) => Promise<void>;
   decideApproval: (approvalId: string, approved: boolean, note?: string) => Promise<void>;
+  refreshMemories: (teamId?: string) => Promise<void>;
+  createMemory: (teamId: string, input: CreateMemoryInput) => Promise<MemoryEntry>;
+  updateMemory: (memoryId: string, input: UpdateMemoryInput) => Promise<MemoryEntry>;
+  verifyMemory: (memoryId: string, opts?: { lock?: boolean }) => Promise<MemoryEntry>;
+  setMemoryStatus: (
+    memoryId: string,
+    status: MemoryStatus,
+    opts?: { reason?: string; resetAffectedAgentIds?: string[] }
+  ) => Promise<MemoryEntry>;
+  setMemoryFlags: (memoryId: string, flags: { pinned?: boolean; locked?: boolean }) => Promise<MemoryEntry>;
+  rollbackMemory: (
+    memoryId: string,
+    targetRevisionId: string,
+    opts?: { reason?: string; resetAffectedAgentIds?: string[] }
+  ) => Promise<MemoryEntry>;
+  approveMemoryRevision: (
+    revisionId: string,
+    edits?: ApproveMemoryRevisionEdits
+  ) => Promise<{ entry: MemoryEntry; revision: MemoryRevision }>;
+  rejectMemoryRevision: (revisionId: string, reviewNote?: string) => Promise<MemoryRevision>;
+  deleteMemory: (memoryId: string) => Promise<void>;
+  openMemoryInspector: (opts?: { memoryId?: string | null; subTab?: "active" | "conflicts" | "disabled" }) => void;
+  setFocusedMemoryId: (memoryId: string | null) => void;
+  setMemorySubTab: (subTab: "active" | "conflicts" | "disabled") => void;
   setSelectedAgentId: (agentId: string | null) => void;
   setInspectorOpen: (open: boolean) => void;
   setInspectorTab: (tab: "tasks" | "diff" | "memory" | "approvals" | "logs") => void;
@@ -105,6 +137,9 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
   tasks: [],
   pendingApprovals: [],
   memories: [],
+  pendingMemoryRevisions: [],
+  focusedMemoryId: null,
+  memorySubTab: "active",
   metrics: null,
   executionRuns: [],
   streamingByAgent: {},
@@ -181,6 +216,8 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
       tasks: snapshot.tasks,
       pendingApprovals: snapshot.pendingApprovals,
       memories: snapshot.memories,
+      pendingMemoryRevisions: snapshot.pendingMemoryRevisions ?? [],
+      focusedMemoryId: null,
       metrics,
       skills,
       slashCommands,
@@ -368,6 +405,84 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
     await window.nexo.approval.decide(approvalId, approved, note);
   },
 
+  refreshMemories: async (teamId) => {
+    const resolvedTeamId = teamId ?? get().activeTeamId;
+    if (!resolvedTeamId || !window.nexo.memory) return;
+    const [memories, pendingMemoryRevisions] = await Promise.all([
+      window.nexo.memory.list(resolvedTeamId),
+      window.nexo.memory.listPendingRevisions
+        ? window.nexo.memory.listPendingRevisions(resolvedTeamId)
+        : Promise.resolve([]),
+    ]);
+    if (get().activeTeamId === resolvedTeamId) {
+      set({ memories, pendingMemoryRevisions });
+    }
+  },
+
+  createMemory: async (teamId, input) => {
+    const created = await window.nexo.memory.create(teamId, input);
+    await get().refreshMemories(teamId);
+    return created;
+  },
+
+  updateMemory: async (memoryId, input) => {
+    const updated = await window.nexo.memory.update(memoryId, input);
+    await get().refreshMemories(updated.teamId);
+    return updated;
+  },
+
+  verifyMemory: async (memoryId, opts) => {
+    const updated = await window.nexo.memory.verify(memoryId, opts);
+    await get().refreshMemories(updated.teamId);
+    return updated;
+  },
+
+  setMemoryStatus: async (memoryId, status, opts) => {
+    const updated = await window.nexo.memory.setStatus(memoryId, status, opts);
+    await get().refreshMemories(updated.teamId);
+    return updated;
+  },
+
+  setMemoryFlags: async (memoryId, flags) => {
+    const updated = await window.nexo.memory.setFlags(memoryId, flags);
+    await get().refreshMemories(updated.teamId);
+    return updated;
+  },
+
+  rollbackMemory: async (memoryId, targetRevisionId, opts) => {
+    const updated = await window.nexo.memory.rollback(memoryId, targetRevisionId, opts);
+    await get().refreshMemories(updated.teamId);
+    return updated;
+  },
+
+  approveMemoryRevision: async (revisionId, edits) => {
+    const result = await window.nexo.memory.approveRevision(revisionId, edits);
+    await get().refreshMemories(result.entry.teamId);
+    return result;
+  },
+
+  rejectMemoryRevision: async (revisionId, reviewNote) => {
+    const rev = await window.nexo.memory.rejectRevision(revisionId, reviewNote);
+    await get().refreshMemories(rev.teamId);
+    return rev;
+  },
+
+  deleteMemory: async (memoryId) => {
+    await window.nexo.memory.delete(memoryId);
+    await get().refreshMemories();
+  },
+
+  openMemoryInspector: (opts) =>
+    set((state) => ({
+      inspectorOpen: true,
+      inspectorTab: "memory",
+      focusedMemoryId: opts?.memoryId !== undefined ? opts.memoryId : state.focusedMemoryId,
+      memorySubTab: opts?.subTab ?? state.memorySubTab,
+    })),
+
+  setFocusedMemoryId: (memoryId) => set({ focusedMemoryId: memoryId }),
+  setMemorySubTab: (subTab) => set({ memorySubTab: subTab }),
+
   setSelectedAgentId: (agentId) => set({ selectedAgentId: agentId }),
   setInspectorOpen: (open) => set({ inspectorOpen: open }),
   setInspectorTab: (tab) => set({ inspectorTab: tab, inspectorOpen: true }),
@@ -411,6 +526,8 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
             tasks: [],
             pendingApprovals: [],
             memories: [],
+            pendingMemoryRevisions: [],
+            focusedMemoryId: null,
             metrics: null,
             executionRuns: [],
             streamingByAgent: {},
@@ -469,7 +586,12 @@ export const useNexoStore = create<NexoStore>((set, get) => ({
       });
       void get().refreshMetrics(event.teamId);
       void get().refreshRuns(event.teamId);
-      void window.nexo.memory.list(event.teamId).then((memories) => set({ memories }));
+      void get().refreshMemories(event.teamId);
+      return;
+    }
+
+    if (event.type === "memory.changed") {
+      void get().refreshMemories(event.teamId);
       return;
     }
 

@@ -57,10 +57,17 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommandDefinition[] = [
   },
   {
     name: "memory",
-    description: "查看团队共享记忆，或按关键词检索记忆条目",
+    description: "查看/检索生效共享记忆，支持 `unverified` 查看 AI 待复核项，或 `add <分类> <标题> :: <内容>` 写入人类权威记忆",
     kind: "builtin",
     source: "builtin",
-    argumentHint: "[关键词]",
+    argumentHint: "[关键词 | unverified | add <分类> <标题> :: <内容>]",
+  },
+  {
+    name: "quick",
+    description: "轻量直达模式：限制单步完成（指定 @Agent 时禁止继续派单，未指定时最多允许协调者转派 1 跳）",
+    kind: "builtin",
+    source: "builtin",
+    argumentHint: "[@Agent] <任务说明>",
   },
 ] as const;
 

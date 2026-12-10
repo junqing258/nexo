@@ -37,6 +37,14 @@ async function callMcpTool(
   return res.json();
 }
 
+function extractTaskText(prompt: string): string {
+  const taskMatch = prompt.match(/## 当前指派任务\n([\s\S]*?)(?:\n## |$)/);
+  if (taskMatch?.[1]) return taskMatch[1];
+  const cmdMatch = prompt.match(/## 当前指令\n([\s\S]*?)(?:\n## |$)/);
+  if (cmdMatch?.[1]) return cmdMatch[1];
+  return prompt;
+}
+
 /**
  * Interactive local demo runtime that exercises the real MCP server, task handoffs,
  * waiting_for_fix states, memory writes, and streaming UI without requiring API keys.
@@ -65,8 +73,17 @@ export class DemoRuntimeAdapter implements AgentRuntimeAdapter {
 
     try {
       const role = input.agentRole;
-      const isFixTask = input.prompt.includes("修复") || input.prompt.includes("权限隔离问题");
-      const isRetest = input.prompt.includes("复测") || input.prompt.includes("修复完成");
+      const taskText = extractTaskText(input.prompt);
+      const isTerminalMode = input.prompt.includes("单步终结模式");
+      const isQuickCoordinator = input.prompt.includes("/quick 轻量直达模式");
+      const isSimpleQuestion =
+        /(你好|hello|hi|在吗|怎么启动|如何运行|什么意思|为什么|解释一下|介绍一下|查一下)/i.test(taskText) &&
+        !/(开发|构建|多租户|系统|修复|修改|实现|重构)/i.test(taskText);
+      const isSimpleSingleEdit =
+        /(文案|错别字|typo|按钮|微调|注释|颜色|日志|rename)/i.test(taskText) &&
+        !/(多租户|架构|数据库|迁移|权限隔离)/i.test(taskText);
+      const isFixTask = taskText.includes("修复") || taskText.includes("权限隔离问题");
+      const isRetest = taskText.includes("复测") || taskText.includes("修复完成");
 
       yield {
         type: "thinking_delta",
@@ -84,48 +101,94 @@ export class DemoRuntimeAdapter implements AgentRuntimeAdapter {
 
       if (role === "chief") {
         const pm = findByRole("pm");
-        finalText = `已统筹拆解目标并确立交付里程碑。${pm ? `@${pm.name} 请先输出需求拆解与验收边界。` : ""}`;
-        for (const chunk of chunkText(finalText)) {
-          yield { type: "text_delta", text: chunk };
-          await sleep(45, controller.signal);
-        }
-        if (pm) {
-          yield { type: "tool_call_start", callId: "t1", toolName: "assign_task", argsSummary: `分派给 ${pm.name}` };
+        const dev = findByRole("developer");
+        if (isTerminalMode || isSimpleQuestion) {
+          finalText = "这是一个轻量咨询问题，已直接解答，无需唤醒其他成员。";
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+        } else if ((isSimpleSingleEdit || isQuickCoordinator) && dev) {
+          finalText = `这是一个单点轻量改动，跳过中间环节直接指派给 ${dev.name} 单步完成。`;
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+          yield { type: "tool_call_start", callId: "t1", toolName: "assign_task", argsSummary: `直派单步任务给 ${dev.name}` };
           await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "assign_task", {
-            toAgentId: pm.id,
-            title: "需求拆解与验收标准",
-            description: input.prompt.slice(0, 300),
+            toAgentId: dev.id,
+            title: "单点轻量修改",
+            description: taskText.slice(0, 300),
+            allowHandoff: false,
           });
-          yield { type: "tool_call_end", callId: "t1", toolName: "assign_task", ok: true, outputSummary: "已派单" };
+          yield { type: "tool_call_end", callId: "t1", toolName: "assign_task", ok: true, outputSummary: "已派单（单步终结）" };
+        } else {
+          finalText = `已统筹拆解目标并确立交付里程碑。${pm ? `@${pm.name} 请先输出需求拆解与验收边界。` : ""}`;
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+          if (pm) {
+            yield { type: "tool_call_start", callId: "t1", toolName: "assign_task", argsSummary: `分派给 ${pm.name}` };
+            await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "assign_task", {
+              toAgentId: pm.id,
+              title: "需求拆解与验收标准",
+              description: taskText.slice(0, 300),
+            });
+            yield { type: "tool_call_end", callId: "t1", toolName: "assign_task", ok: true, outputSummary: "已派单" };
+          }
         }
       } else if (role === "pm") {
         const architect = findByRole("architect");
-        yield {
-          type: "tool_call_start",
-          callId: "m1",
-          toolName: "write_shared_memory",
-          argsSummary: "写入需求范围与租户核心场景",
-        };
-        await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "write_shared_memory", {
-          category: "general",
-          title: "多租户 AI CRM 核心需求范围",
-          content: "支持多租户严格数据隔离、客户画像与跟进记录、角色权限边界与审计日志。",
-        });
-        yield { type: "tool_call_end", callId: "m1", toolName: "write_shared_memory", ok: true, outputSummary: "已写入共享记忆" };
-
-        finalText = `需求已拆解。${architect ? `@${architect.name} 请设计多租户架构及数据库结构。` : ""}`;
-        for (const chunk of chunkText(finalText)) {
-          yield { type: "text_delta", text: chunk };
-          await sleep(45, controller.signal);
-        }
-        if (architect) {
-          yield { type: "tool_call_start", callId: "t2", toolName: "assign_task", argsSummary: `交接给 ${architect.name}` };
+        const dev = findByRole("developer");
+        if (isTerminalMode || isSimpleQuestion) {
+          finalText = "这是一个轻量咨询问题，已直接给出解答，无需启动后续研发流程。";
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+        } else if ((isSimpleSingleEdit || isQuickCoordinator) && dev) {
+          finalText = `该需求属于单点轻量改动，无需 ${architect ? `@${architect.name}` : "架构师"} 介入，已直接指派给 ${dev.name} 独立完成并回复。`;
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+          yield { type: "tool_call_start", callId: "t2", toolName: "assign_task", argsSummary: `直派单步任务给 ${dev.name}` };
           await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "assign_task", {
-            toAgentId: architect.id,
-            title: "多租户架构及数据库结构设计",
-            description: "输出租户隔离机制与核心数据库 Schema 设计，并写入共享记忆。",
+            toAgentId: dev.id,
+            title: "单点轻量修改",
+            description: taskText.slice(0, 300),
+            allowHandoff: false,
           });
-          yield { type: "tool_call_end", callId: "t2", toolName: "assign_task", ok: true, outputSummary: "已派单" };
+          yield { type: "tool_call_end", callId: "t2", toolName: "assign_task", ok: true, outputSummary: "已派单（单步终结）" };
+        } else {
+          yield {
+            type: "tool_call_start",
+            callId: "m1",
+            toolName: "write_shared_memory",
+            argsSummary: "写入需求范围与租户核心场景",
+          };
+          await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "write_shared_memory", {
+            category: "general",
+            title: "多租户 AI CRM 核心需求范围",
+            content: "支持多租户严格数据隔离、客户画像与跟进记录、角色权限边界与审计日志。",
+          });
+          yield { type: "tool_call_end", callId: "m1", toolName: "write_shared_memory", ok: true, outputSummary: "已写入共享记忆" };
+
+          finalText = `需求已拆解。${architect ? `@${architect.name} 请设计多租户架构及数据库结构。` : ""}`;
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+          if (architect) {
+            yield { type: "tool_call_start", callId: "t2", toolName: "assign_task", argsSummary: `交接给 ${architect.name}` };
+            await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "assign_task", {
+              toAgentId: architect.id,
+              title: "多租户架构及数据库结构设计",
+              description: "输出租户隔离机制与核心数据库 Schema 设计，并写入共享记忆。",
+            });
+            yield { type: "tool_call_end", callId: "t2", toolName: "assign_task", ok: true, outputSummary: "已派单" };
+          }
         }
       } else if (role === "architect") {
         const dev = findByRole("developer");
@@ -142,23 +205,51 @@ export class DemoRuntimeAdapter implements AgentRuntimeAdapter {
         });
         yield { type: "tool_call_end", callId: "m2", toolName: "write_shared_memory", ok: true, outputSummary: "ADR 已写入" };
 
-        finalText = `架构设计已完成，采用 PostgreSQL RLS 实现租户隔离。${dev ? `@${dev.name} 请开始开发。` : ""}`;
-        for (const chunk of chunkText(finalText)) {
-          yield { type: "text_delta", text: chunk };
-          await sleep(45, controller.signal);
-        }
-        if (dev) {
-          yield { type: "tool_call_start", callId: "t3", toolName: "assign_task", argsSummary: `交接给 ${dev.name}` };
-          await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "assign_task", {
-            toAgentId: dev.id,
-            title: "实现数据库迁移与核心多租户 API",
-            description: "按照共享记忆中的 PostgreSQL RLS 方案完成迁移脚本与客户管理核心 API。",
-          });
-          yield { type: "tool_call_end", callId: "t3", toolName: "assign_task", ok: true, outputSummary: "已派单" };
+        if (isTerminalMode) {
+          finalText = "架构评估结论已整理完成，无需进一步派单。";
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+        } else {
+          finalText = `架构设计已完成，采用 PostgreSQL RLS 实现租户隔离。${dev ? `@${dev.name} 请开始开发。` : ""}`;
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+          if (dev) {
+            yield { type: "tool_call_start", callId: "t3", toolName: "assign_task", argsSummary: `交接给 ${dev.name}` };
+            await callMcpTool(input.mcpServerUrl, input.mcpAuthToken, "assign_task", {
+              toAgentId: dev.id,
+              title: "实现数据库迁移与核心多租户 API",
+              description: "按照共享记忆中的 PostgreSQL RLS 方案完成迁移脚本与客户管理核心 API。",
+            });
+            yield { type: "tool_call_end", callId: "t3", toolName: "assign_task", ok: true, outputSummary: "已派单" };
+          }
         }
       } else if (role === "developer") {
         const qa = findByRole("qa");
-        if (isFixTask) {
+        if (isTerminalMode) {
+          yield {
+            type: "tool_call_start",
+            callId: "quick1",
+            toolName: "apply_patch",
+            argsSummary: "完成单点修改并自测通过",
+          };
+          await sleep(250, controller.signal);
+          yield {
+            type: "tool_call_end",
+            callId: "quick1",
+            toolName: "apply_patch",
+            ok: true,
+            outputSummary: "单点修改已完成",
+          };
+          finalText = "已完成本次单点修改并自测通过，直接向您汇报（未触发下游测试流程）。";
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+        } else if (isFixTask) {
           yield {
             type: "tool_call_start",
             callId: "fix1",
@@ -221,7 +312,27 @@ export class DemoRuntimeAdapter implements AgentRuntimeAdapter {
         }
       } else if (role === "qa") {
         const dev = findByRole("developer");
-        if (isRetest) {
+        if (isTerminalMode) {
+          yield {
+            type: "tool_call_start",
+            callId: "qa_quick",
+            toolName: "run_tests",
+            argsSummary: "执行定向验证测试",
+          };
+          await sleep(300, controller.signal);
+          yield {
+            type: "tool_call_end",
+            callId: "qa_quick",
+            toolName: "run_tests",
+            ok: true,
+            outputSummary: "验证完成",
+          };
+          finalText = "已完成单步验证并整理测试结论，直接向您汇报。";
+          for (const chunk of chunkText(finalText)) {
+            yield { type: "text_delta", text: chunk };
+            await sleep(45, controller.signal);
+          }
+        } else if (isRetest) {
           yield {
             type: "tool_call_start",
             callId: "qa2",
