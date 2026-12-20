@@ -34,49 +34,64 @@
 
 ---
 
-## 系统架构
+## 系统架构（多智能体协作架构）
 
 ```mermaid
 flowchart TB
-    subgraph Renderer["Renderer 进程（React 19 + Tailwind CSS v4 + Zustand）"]
-        ChatUI["群聊时间线 / Markdown / 文件附件 / 语音输入"]
-        RosterUI["底部常驻 Agent 状态栏 & 上下文容量监控"]
-        DrawerUI["右侧抽屉（任务 / Diff / 审批 / 记忆治理 / 执行日志）"]
+    Human["人类指挥官（群聊指令 / @提及 / /quick / 审批与记忆治理）"]
+
+    subgraph ControlPlane["多智能体调度控制面（Agent Manager）"]
+        Router["混合路由引擎（未 @ 走 Chief/Lead · 显式 @ 直达 · 异常升级）"]
+        Guard["风控与治理（Max Hops / Ping-Pong 熔断 / 最小必要派单 / 预算与审批）"]
+        Queue["Per-Agent 持久化串行队列 & 候命/唤醒状态机"]
+        Ctx["ContextBuilder（增量群消息 + 任务载荷 + 共享记忆召回 + 勘误回流）"]
+        Router --> Guard --> Queue --> Ctx
     end
 
-    subgraph Main["Electron Main 进程（系统集成与 Agent 控制面）"]
-        WinMgr["多窗体管理 & 原生对话框"]
-        Keychain["SecretStore（Electron safeStorage）"]
-        Voice["SenseVoiceService（sherpa-onnx / API）"]
-        Notifier["NotificationDispatcher（原生通知 / ntfy / Webhook）"]
-        Manager["AgentManager（混合路由 / 状态机 / 队列 / 风控）"]
-        MCP["内建协作 MCP Server（127.0.0.1 回环）"]
+    subgraph Agents["异构多智能体团队（统一 AgentRuntimeAdapter 抽象）"]
+        subgraph ClaudeSide["Claude Code 引擎（规划 / 推理 / 协调）"]
+            PM["Chief / 产品经理（只读 · 默认协调者）"]
+            Arch["架构师（只读 · 方案与 ADR 沉淀）"]
+        end
+        subgraph CodexSide["Codex 引擎（实现 / 调试 / 测试）"]
+            Dev["研发工程师（读写 · 独立 Worktree 分支）"]
+            QA["测试工程师（读写 · 拉取分支验证 / 阻塞待修）"]
+        end
     end
 
-    subgraph Runtime["异构 Runtime 适配层"]
-        Claude["ClaudeRuntimeAdapter (@anthropic-ai/claude-agent-sdk)"]
-        Codex["CodexRuntimeAdapter (@openai/codex-sdk)"]
-        Demo["DemoRuntimeAdapter（无凭证本地模拟）"]
+    subgraph Collab["跨引擎协作总线、三层记忆与代码隔离"]
+        MCP["内建协作 MCP 原语（assign_task / update_task_status / escalate / memory）"]
+        Memory["三层记忆（L1 原生 Session · L2 群聊与任务账本 · L3 FTS5 共享记忆与锁定治理）"]
+        Git["Git Worktree 隔离层（写权限 Agent 独立分支开发与跨角色分支交接）"]
     end
 
-    subgraph Local["零运维本地存储与工作区（~/.nexo/）"]
-        DB["nexo.db（Node 内置 node:sqlite + WAL + FTS5）"]
-        CCSwitch["~/.cc-switch/cc-switch.db（可选只读）"]
-        Worktree["workspaces/（独立 Git Worktree）"]
-    end
+    Human -->|发消息 / 审批决策 / 纠偏记忆| Router
+    Ctx -->|按需唤醒 & 恢复原生 Session| PM
+    Ctx -->|按需唤醒 & 恢复原生 Session| Arch
+    Ctx -->|按需唤醒 & 恢复原生 Session| Dev
+    Ctx -->|按需唤醒 & 恢复原生 Session| QA
 
-    Renderer <-->|Typed Electron IPC| Main
-    Manager --> Runtime
-    Runtime <-->|MCP Tools| MCP
-    MCP --> Manager
-    Manager --> DB
-    Manager --> CCSwitch
-    Manager --> Worktree
-    Manager -->|审批/熔断/完成事件| Notifier
-    Keychain --> Manager
-    Keychain --> Notifier
-    Keychain --> Voice
+    PM <-->|派单 / 写记忆 / 升级| MCP
+    Arch <-->|派单 / 写记忆 / 升级| MCP
+    Dev <-->|回调结果 / 写记忆| MCP
+    QA <-->|提交缺陷单并等待修复| MCP
+
+    MCP -->|结构化任务与回调事件| Guard
+    MCP <-->|读写 & 版本锁定| Memory
+    Memory -->|增量上下文 & 生效记忆| Ctx
+
+    PM -.->|只读仓库视图| Git
+    Arch -.->|只读仓库视图| Git
+    Dev <-->|独立开发分支| Git
+    QA <-->|同步交付分支复测| Git
+
+    Guard -.->|高危审批 / 熔断裁决 / 终态汇报| Human
 ```
+
+**多智能体核心协作闭环：**
+- **统一适配与按需唤醒**：不同角色可按专长绑定 Claude Code 或 Codex（以及各自独立的供应商与原生 Subagent 开关）；空闲时释放运行句柄回归 `候命`（零推理消耗），收到指令或任务回调时恢复私有 Session 继续执行。
+- **确定性调度与防失控**：路由、串行排队、跳数限制、往返打回熔断、最小必要派单约束（`allowHandoff` / `maxRemainingHops`）与高危审批均由确定性控制面强制执行，避免 Agent 互相循环派单或 Token 失控。
+- **跨引擎共享上下文与隔离交付**：异构引擎通过内建 MCP 原语交换结构化任务单，依托三层记忆（私有 Session + 群聊任务账本 + 人类可治理共享记忆）消除上下文断层，并通过独立 Git Worktree 实现多 Agent 并发开发零冲突。
 
 ---
 
